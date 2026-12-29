@@ -333,7 +333,12 @@ export class PresenceShard extends DurableObject {
       const name=cleanString(d.name,24),clientId=cleanString(d.clientId,64)||s.clientId,code=cleanCode(d.code),avatar=validAvatar(d.avatar);
       if(!name||!clientId){this.send(ws,"error-msg","Invalid name");return;}
       const conflict=await queryOne(db,"SELECT client_id FROM online_sessions WHERE lower(name)=lower(?) AND client_id<>?",name,clientId);
-      if(conflict){this.send(ws,"name-taken");return;}
+      if(conflict){
+        const loginIdentity=d.mode==="signin"&&code.length===4
+          ?await queryOne(db,"SELECT client_id FROM identities WHERE identity_key=?",identityKey(name,code))
+          :null;
+        if(!loginIdentity||loginIdentity.client_id!==conflict.client_id){this.send(ws,"name-taken");return;}
+      }
       let identity=null,finalCode=code;
       if(code.length===4){
         const key=identityKey(name,code);identity=await queryOne(db,"SELECT * FROM identities WHERE identity_key=?",key);
@@ -445,6 +450,10 @@ export class PresenceShard extends DurableObject {
   async sendRoom(event,data,roomId){await this.fanout(event,data,{scope:"room",roomId});}
   async migrateClientId(oldId,newId){
     const db=this.env.DB;
+    const oldSession=await queryOne(db,"SELECT shard_no,socket_id FROM online_sessions WHERE client_id=?",oldId);
+    if(oldSession){
+      await this.env.PRESENCE.getByName("presence-"+oldSession.shard_no).closeSession(oldSession.socket_id);
+    }
     await run(db,"UPDATE room_members SET client_id=? WHERE client_id=?",newId,oldId);
     await run(db,"UPDATE profiles SET client_id=? WHERE client_id=?",newId,oldId);
     await run(db,"UPDATE rooms SET admin_client_id=? WHERE admin_client_id=?",newId,oldId);
