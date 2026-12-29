@@ -1112,6 +1112,9 @@ let friendsTargetProfileId = null;
 let friendsMode = "friends";
 let friendsReturnToProfile = false;
 let friendsSearchTimer = null;
+let friendsOffset = 0;
+let friendsHasMore = false;
+let friendsLoadingMore = false;
 let dmOldestTs = null;
 let dmHasMore = false;
 let dmLoadMorePending = false;
@@ -1397,15 +1400,18 @@ function showFriendsView() {
   clearProfileViewTheme();
   $('friends-view').classList.remove('hidden');
 }
-function renderFriendsList(people, count, query) {
+function renderFriendsList(people, count, query, append=false) {
   const list=$('friends-list');
-  list.replaceChildren();
+  if(!append)list.replaceChildren();
+  else list.querySelector('.friends-empty')?.remove();
   $('friends-list-meta').textContent=query ? `${count} matches` : `${count} people`;
   if(!people||!people.length){
-    const empty=document.createElement('div');
-    empty.className='friends-empty';
-    empty.textContent=query?'No people matched that search.':'Nothing to show here yet.';
-    list.appendChild(empty);
+    if(!append){
+      const empty=document.createElement('div');
+      empty.className='friends-empty';
+      empty.textContent=query?'No people matched that search.':'Nothing to show here yet.';
+      list.appendChild(empty);
+    }
     return;
   }
   people.forEach(person=>{
@@ -1438,11 +1444,19 @@ function renderFriendsList(people, count, query) {
     list.appendChild(row);
   });
 }
-function loadFriendsPage(){
+function loadFriendsPage(append=false){
   const q=$('friends-search-input').value.trim();
-  $('friends-list-meta').textContent='Loading…';
-  if(friendsMode==='friends'&&!friendsReturnToProfile)socket.emit('get-friends',{q});
-  else socket.emit('get-profile-connections',{profileId:friendsTargetProfileId||myProfileId,type:friendsMode,q});
+  if(append){
+    if(!friendsHasMore||friendsLoadingMore)return;
+    friendsLoadingMore=true;
+  }else{
+    friendsOffset=0;friendsHasMore=false;friendsLoadingMore=false;
+    $('friends-list').replaceChildren();
+    $('friends-list-meta').textContent='Loading…';
+  }
+  const offset=append?friendsOffset:0;
+  if(friendsMode==='friends'&&!friendsReturnToProfile)socket.emit('get-friends',{q,offset});
+  else socket.emit('get-profile-connections',{profileId:friendsTargetProfileId||myProfileId,type:friendsMode,q,offset});
 }
 function setFriendsMode(kind){
   friendsMode=kind;
@@ -1495,13 +1509,27 @@ $('profile-following-btn').addEventListener('click',()=>openProfileConnections('
 socket.on('friends-results',data=>{
   if($('friends-view').classList.contains('hidden')||friendsMode!=='friends'||friendsReturnToProfile)return;
   if(String(data.query||'')!==$('friends-search-input').value.trim())return;
-  renderFriendsList(data.people||[],data.count||0,data.query||'');
+  const offset=Number(data.offset)||0;
+  if(offset!==friendsOffset)return;
+  renderFriendsList(data.people||[],data.count||0,data.query||'',offset>0);
+  friendsOffset=offset+(data.people||[]).length;
+  friendsHasMore=!!data.hasMore;
+  friendsLoadingMore=false;
 });
 socket.on('profile-connections',data=>{
   if($('friends-view').classList.contains('hidden')||data.profileId!==friendsTargetProfileId||data.type!==friendsMode)return;
   if(String(data.query||'')!==$('friends-search-input').value.trim())return;
-  renderFriendsList(data.people||[],data.count||0,data.query||'');
+  const offset=Number(data.offset)||0;
+  if(offset!==friendsOffset)return;
+  renderFriendsList(data.people||[],data.count||0,data.query||'',offset>0);
+  friendsOffset=offset+(data.people||[]).length;
+  friendsHasMore=!!data.hasMore;
+  friendsLoadingMore=false;
 });
+$('friends-page-body').addEventListener('scroll',()=>{
+  const body=$('friends-page-body');
+  if(body.scrollHeight-body.scrollTop-body.clientHeight<140)loadFriendsPage(true);
+},{passive:true});
 
 function renderRecentlyDeletedList() {
   const list = $('recently-deleted-list');

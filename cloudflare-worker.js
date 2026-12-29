@@ -98,38 +98,35 @@ async function fetchLinkPreview(raw,depth=0){
   const preview={url:raw,title:clean(title)||parsed.hostname,desc:clean(desc),image};if(previewCache.size>=150)previewCache.delete(previewCache.keys().next().value);previewCache.set(raw,preview);return preview;
  }catch{return null;}
 }
-async function socialList(db,targetProfileId,kind,viewerProfileId,q=""){
+async function socialList(db,targetProfileId,kind,viewerProfileId,q="",offset=0){
   const target=await queryOne(db,"SELECT profile_id,followers FROM identities WHERE profile_id=?",targetProfileId);
   if(!target)return null;
   const targetFollowers=parseJson(target.followers,[]);
   let people=[];
   if(kind==="followers"||kind==="friends"){
     if(targetFollowers.length){
-      const ids=targetFollowers.slice(0,700),marks=ids.map(()=>"?").join(",");
-      people=await queryAll(db,"SELECT profile_id,name,avatar,followers,updated_at FROM identities WHERE profile_id IN ("+marks+")",...ids);
-      people=people.filter(p=>targetFollowers.includes(p.profile_id));
+      people=await queryAll(db,"SELECT i.profile_id,i.name,i.avatar,i.followers,i.updated_at FROM json_each(?) AS f JOIN identities i ON i.profile_id=CAST(f.value AS TEXT)",target.followers||"[]");
     }
     if(kind==="friends")people=people.filter(p=>parseJson(p.followers,[]).includes(targetProfileId));
   }else{
-    const candidates=await queryAll(db,"SELECT profile_id,name,avatar,followers,updated_at FROM identities WHERE followers LIKE ? ORDER BY updated_at DESC LIMIT 700",'%"'+targetProfileId+'"%' );
-    people=candidates.filter(p=>parseJson(p.followers,[]).includes(targetProfileId));
+    people=await queryAll(db,"SELECT i.profile_id,i.name,i.avatar,i.followers,i.updated_at FROM identities i WHERE EXISTS (SELECT 1 FROM json_each(i.followers) f WHERE f.value=?) ORDER BY i.updated_at DESC",targetProfileId);
   }
   const query=String(q||"").trim();
   if(query)people=people.map(p=>({p,score:searchScore(query,p.name)})).filter(x=>x.score>0).sort((a,b)=>b.score-a.score||b.p.updated_at-a.p.updated_at).map(x=>x.p);
   else people.sort((a,b)=>(b.updated_at||0)-(a.updated_at||0));
   const viewer=viewerProfileId?await queryOne(db,"SELECT followers FROM identities WHERE profile_id=?",viewerProfileId):null;
   const viewerFollowers=parseJson(viewer?.followers,[]);
-  const rows=people.slice(0,100).map(p=>{
+  const pageSize=40,start=Math.max(0,Number(offset)||0);
+  const rows=people.slice(start,start+pageSize).map(p=>{
     const followers=parseJson(p.followers,[]);
     return {profileId:p.profile_id,name:p.name,avatar:p.avatar||null,isFollowing:!!viewerProfileId&&followers.includes(viewerProfileId),isFollowedByViewer:viewerFollowers.includes(p.profile_id),isFriend:!!viewerProfileId&&followers.includes(viewerProfileId)&&viewerFollowers.includes(p.profile_id)};
   });
-  return {profileId:targetProfileId,type:kind,people:rows,count:people.length,query};
+  return {profileId:targetProfileId,type:kind,people:rows,count:people.length,query,offset:start,hasMore:start+rows.length<people.length};
 }
 async function profileCounts(db,profile){
   const followers=parseJson(profile.followers,[]);
-  const followingRows=await queryAll(db,"SELECT profile_id,followers FROM identities WHERE followers LIKE ? LIMIT 1000",'%"'+profile.profile_id+'"%' );
-  const following=followingRows.filter(p=>parseJson(p.followers,[]).includes(profile.profile_id)).length;
-  return {followerCount:followers.length,followingCount:following};
+  const followingRow=await queryOne(db,"SELECT count(*) AS n FROM identities i WHERE EXISTS (SELECT 1 FROM json_each(i.followers) f WHERE f.value=?)",profile.profile_id);
+  return {followerCount:followers.length,followingCount:followingRow?.n||0};
 }
 
 async function ipHash(request) {
@@ -477,7 +474,7 @@ export class PresenceShard extends DurableObject {
       const targetId=event==="get-friends"?s.profileId:(cleanString(d.profileId,64)||s.profileId);
       if(!targetId){this.send(ws,event==="get-friends"?"friends-results":"profile-connections",{people:[],count:0,error:"Set up an account with a code first"});return;}
       const kind=event==="get-friends"?"friends":(["friends","followers","following"].includes(d.type)?d.type:"followers");
-      const result=await socialList(db,targetId,kind,s.profileId,cleanString(d.q,48));
+      const result=await socialList(db,targetId,kind,s.profileId,cleanString(d.q,48),d.offset);
       this.send(ws,event==="get-friends"?"friends-results":"profile-connections",result||{profileId:targetId,type:kind,people:[],count:0});
       return;
     }
