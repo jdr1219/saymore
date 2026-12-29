@@ -778,3 +778,44 @@ body.select-mode-active .bubble { cursor:pointer; }
 .friend-open-btn,.rs-leave-room-btn{font-size:11px;font-weight:750}
 .profile-stat-btn{font-size:11px;font-weight:500}
 .friend-open-btn:focus-visible,.friends-tab:focus-visible,.profile-stat-btn:focus-visible,.friend-name:focus-visible{outline:2px solid var(--blue-deep);outline-offset:2px}
+
+/* Sidebar-first secondary views: no screen-sized modal cards. */
+.rail-programmatic-section{display:none!important}
+.rail-sidebar-view{width:100%;height:100%;min-height:0;max-height:100%;min-width:0;flex:1;background:transparent;border:0;border-radius:0;box-shadow:none;isolation:auto;overflow:hidden}
+.rail-context-panel .rail-sidebar-view{display:flex;flex-direction:column;flex:1;min-height:0}
+.rail-context-panel #profile-view,.rail-context-panel #friends-view{width:100%;height:100%;min-height:0}
+.rail-context-panel #profile-view .chat-header,.rail-context-panel #friends-view .chat-header,.rail-context-panel .rd-card .chat-header{padding:3px 2px 12px;min-height:44px;flex-shrink:0}
+.rail-context-panel #profile-view .profile-page-body{padding:15px 3px 20px;gap:0}
+.rail-context-panel #friends-view .friends-page-body{padding:12px 2px 18px;gap:10px}
+.rail-context-panel #friends-view .friend-row{padding:8px 7px;gap:8px}
+.rail-context-panel #friends-view .friend-avatar{width:34px;height:34px}
+.rail-context-panel #friends-view .friend-open-btn{padding:6px 8px}
+.rail-context-panel .rd-card{width:100%;max-width:none;height:100%;display:flex;flex-direction:column;min-height:0;overflow:hidden}
+.rail-context-panel .rd-list{padding:10px 2px;min-height:0}
+.room-settings-panel{position:static;z-index:auto;width:100%;max-height:none;min-height:0;flex:1;display:flex;flex-direction:column;border:0;border-radius:0;padding:0;overflow:visible;box-shadow:none;background:transparent;animation:none}
+.room-settings-panel .rs-members-list{min-height:0;max-height:min(38vh,340px)}
+.rs-invite-result-row{width:100%;border:0;text-align:left;font:inherit;cursor:pointer}
+.rs-invite-result-status{font-size:9px;color:var(--ink-soft);white-space:nowrap}
+.rs-invite-empty{display:block;text-align:center;padding:8px 4px}
+.rs-invite-row .rs-action-btn:disabled{opacity:.4;cursor:not-allowed}
+.rail-search-tabs{display:flex;gap:5px;padding:3px;margin-bottom:8px;border-radius:12px;background:rgba(255,255,255,.2);border:1px solid var(--glass-border)}
+.rail-search-tab{flex:1;border:0;border-radius:9px;padding:7px 8px;background:transparent;color:var(--ink-soft);font:700 11px inherit;cursor:pointer}
+.rail-search-tab.active{background:rgba(255,255,255,.7);color:var(--ink);box-shadow:0 2px 7px rgba(20,40,60,.08)}
+.people-search-results{display:flex;flex-direction:column;gap:6px;min-height:0}
+.people-search-row{display:flex;align-items:center;gap:8px;padding:7px;border:1px solid rgba(255,255,255,.25);border-radius:12px;background:rgba(255,255,255,.2)}
+.people-search-avatar{width:32px;height:32px;border-radius:50%;object-fit:cover;flex:0 0 auto}
+.people-search-info{display:flex;flex:1;min-width:0;flex-direction:column;gap:2px}
+.people-search-name{align-self:flex-start;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border:0;background:transparent;padding:0;color:var(--ink);font-family:inherit;font-size:12px;font-weight:700;text-align:left;cursor:pointer}
+.people-search-name:hover{text-decoration:underline}
+.people-search-relation{font-size:9.5px;color:var(--ink-soft)}
+.people-search-follow{flex:0 0 auto;padding:6px 8px;border:0;border-radius:9px;background:var(--blue);color:white;font-family:inherit;font-size:9.5px;font-weight:700;cursor:pointer;white-space:nowrap}
+.people-search-follow:disabled{opacity:.6;cursor:default}
+.people-search-empty{padding:14px 5px;text-align:center;color:var(--ink-soft);font-size:11px}
+.rail-search-tab{font-family:inherit;font-size:11px;font-weight:700}
+.people-search-follow{font-family:inherit;font-size:9.5px;font-weight:700}
+@media(max-width:720px){
+ .rail-context-panel #profile-view .profile-page-body{padding:12px 2px 16px}
+ .rail-context-panel #friends-view .friends-page-body{padding:10px 1px 14px}
+ .rail-context-panel .rd-row{align-items:flex-start;flex-direction:column}
+ .rail-context-panel .rd-actions{width:100%}
+}

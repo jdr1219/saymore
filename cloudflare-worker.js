@@ -179,15 +179,27 @@ async function historyFor(db,roomId) {
   rows.reverse();
   return rows.map(row=>publicMessage(row));
 }
-async function makeNotification(db,name,notif) {
-  const key=String(name||"").toLowerCase();if(!key)return;
+async function makeNotification(db,name,notif,profileId=null) {
+  const legacyKey=String(name||"").toLowerCase();
+  const key=profileId?"profile:"+String(profileId):legacyKey;
+  if(!key)return;
   const id=notif.id||randomId(),payload={...notif,id,read:false};
   await run(db,"INSERT OR REPLACE INTO notifications(id,username_key,payload,created_at) VALUES(?,?,?,?)",id,key,JSON.stringify(payload),payload.ts||Date.now());
   await run(db,"DELETE FROM notifications WHERE username_key=? AND id NOT IN (SELECT id FROM notifications WHERE username_key=? ORDER BY created_at DESC LIMIT 50)",key,key);
   return payload;
 }
-async function notificationList(db,name) {
-  const rows=await queryAll(db,"SELECT payload FROM notifications WHERE username_key=? ORDER BY created_at DESC LIMIT 50",String(name||"").toLowerCase());
+async function notificationKeys(db,name,profileId=null) {
+  const legacyKey=String(name||"").toLowerCase();
+  if(!profileId)return [legacyKey,legacyKey];
+  const matches=await queryOne(db,"SELECT count(*) AS n FROM identities WHERE lower(name)=lower(?)",name);
+  const profileKey="profile:"+String(profileId);
+  // Old notifications only have a display-name key. Never expose those
+  // ambiguous records to two accounts that happen to share a display name.
+  return matches?.n<=1?[profileKey,legacyKey]:[profileKey,profileKey];
+}
+async function notificationList(db,name,profileId=null) {
+  const keys=await notificationKeys(db,name,profileId);
+  const rows=await queryAll(db,"SELECT payload FROM notifications WHERE username_key IN (?,?) ORDER BY created_at DESC LIMIT 100",keys[0],keys[1]);
   return rows.map(r=>parseJson(r.payload,{}));
 }
 function banned(room,clientId) {
@@ -244,11 +256,12 @@ export default {
       return json(result);
     }
     if(url.pathname==="/api/people/search"){
-      const q=String(url.searchParams.get("q")||"").toLowerCase().trim(),profiles=await queryAll(env.DB,"SELECT i.name,i.avatar,i.profile_id,i.updated_at FROM identities i WHERE i.name IS NOT NULL ORDER BY i.updated_at DESC");
-      const seen=new Set(),ranked=[];
-      for(const p of profiles){const k=p.name.toLowerCase();if(seen.has(k))continue;seen.add(k);const score=searchScore(q,p.name);if(score>0)ranked.push({p,score});}
+      const q=String(url.searchParams.get("q")||"").toLowerCase().trim();
+      if(q.length<1)return json([]);
+      const profiles=await queryAll(env.DB,"SELECT name,avatar,profile_id,updated_at FROM identities WHERE name IS NOT NULL ORDER BY updated_at DESC");
+      const ranked=profiles.map(p=>({p,score:searchScore(q,p.name)})).filter(x=>x.score>0);
       ranked.sort((a,b)=>b.score-a.score||b.p.updated_at-a.p.updated_at);
-      return json(ranked.slice(0,20).map(({p})=>({name:p.name,avatar:p.avatar||null,profileId:p.profile_id||null})));
+      return json(ranked.slice(0,30).map(({p})=>({name:p.name,avatar:p.avatar||null,profileId:p.profile_id||null})));
     }
     return text("Not found",404);
   }
@@ -311,6 +324,19 @@ export class PresenceShard extends DurableObject {
     const payload=await makeNotification(this.env.DB,name,notif);if(payload)await this.fanout("notification",payload,{scope:"user",name});
     return payload;
   }
+  async notifyProfile(profileId,notif){
+    if(!profileId)return null;
+    const identity=await queryOne(this.env.DB,"SELECT name FROM identities WHERE profile_id=?",profileId);
+    if(!identity?.name)return null;
+    const payload=await makeNotification(this.env.DB,identity.name,notif,profileId);
+    if(payload)await this.fanout("notification",payload,{scope:"profile",profileId});
+    return payload;
+  }
+  async notifyClient(clientId,name,notif){
+    const identity=await queryOne(this.env.DB,"SELECT profile_id,name FROM identities WHERE client_id=? ORDER BY updated_at DESC LIMIT 1",clientId);
+    if(identity?.profile_id)return this.notifyProfile(identity.profile_id,notif);
+    return this.notifyUser(name,notif);
+  }
   async getUserRoomRole(roomId,clientId){
     if(roomId==="general")return "member";
     const r=await queryOne(this.env.DB,"SELECT role FROM room_members WHERE room_id=? AND client_id=?",roomId,clientId);return r?.role||null;
@@ -364,7 +390,7 @@ export class PresenceShard extends DurableObject {
       this.send(ws,"history",history);const more=await queryOne(db,"SELECT count(*) AS n FROM messages WHERE room_id='general'");
       this.send(ws,"history-has-more",(more?.n||0)>PAGE_SIZE);
       this.send(ws,"my-rooms",await myRoomsList(db,clientId));
-      this.send(ws,"notifications",await notificationList(db,name));
+      this.send(ws,"notifications",await notificationList(db,name,identity?.profile_id||null));
       await this.fanout("system",name+" joined",{scope:"all",excludeId:s.id});
       const online=await queryOne(db,"SELECT count(*) AS n FROM online_sessions");
       await this.fanout("user-count",Math.max(0,(online?.n||0)-1),{scope:"all"});
@@ -432,12 +458,16 @@ export class PresenceShard extends DurableObject {
     }
     if(event==="set-sleep-mode"){
       s.sleepOn=!!d.on;this.saveSession(ws,s);this.send(ws,"sleep-mode-updated",{on:s.sleepOn});
-      if(!s.sleepOn)this.send(ws,"notifications",await notificationList(db,s.name));return;
+      if(!s.sleepOn)this.send(ws,"notifications",await notificationList(db,s.name,s.profileId));return;
     }
     if(event==="mark-notification-read"){
-      const row=await queryOne(db,"SELECT payload FROM notifications WHERE id=? AND username_key=?",d.id,s.name.toLowerCase());if(row){const p=parseJson(row.payload,{});p.read=true;await run(db,"UPDATE notifications SET payload=? WHERE id=?",JSON.stringify(p),d.id);}return;
+      const keys=await notificationKeys(db,s.name,s.profileId);
+      const row=await queryOne(db,"SELECT payload FROM notifications WHERE id=? AND username_key IN (?,?)",d.id,keys[0],keys[1]);if(row){const p=parseJson(row.payload,{});p.read=true;await run(db,"UPDATE notifications SET payload=? WHERE id=?",JSON.stringify(p),d.id);}return;
     }
-    if(event==="dismiss-notification"){await run(db,"DELETE FROM notifications WHERE id=? AND username_key=?",d.id,s.name.toLowerCase());return;}
+    if(event==="dismiss-notification"){
+      const keys=await notificationKeys(db,s.name,s.profileId);
+      await run(db,"DELETE FROM notifications WHERE id=? AND username_key IN (?,?)",d.id,keys[0],keys[1]);return;
+    }
     await this.handleExtended(ws,event,d,s);
   }
   rateLimit(s,ws){
@@ -476,6 +506,23 @@ export class PresenceShard extends DurableObject {
       const kind=event==="get-friends"?"friends":(["friends","followers","following"].includes(d.type)?d.type:"followers");
       const result=await socialList(db,targetId,kind,s.profileId,cleanString(d.q,48),d.offset);
       this.send(ws,event==="get-friends"?"friends-results":"profile-connections",result||{profileId:targetId,type:kind,people:[],count:0});
+      return;
+    }
+    if(event==="search-people"){
+      const q=cleanString(d.q,48).toLowerCase().trim();
+      if(!q){this.send(ws,"people-search-results",{query:q,people:[]});return;}
+      const profiles=await queryAll(db,"SELECT profile_id,name,avatar,followers,updated_at FROM identities WHERE name IS NOT NULL ORDER BY updated_at DESC");
+      const ranked=profiles.map(p=>({p,score:searchScore(q,p.name)})).filter(x=>x.score>0);
+      ranked.sort((a,b)=>b.score-a.score||b.p.updated_at-a.p.updated_at);
+      const viewer=s.profileId?await queryOne(db,"SELECT followers FROM identities WHERE profile_id=?",s.profileId):null;
+      const viewerFollowers=parseJson(viewer?.followers,[]);
+      const people=ranked.slice(0,30).map(({p})=>{
+        const followers=parseJson(p.followers,[]);
+        const isFollowing=!!s.profileId&&followers.includes(s.profileId);
+        const isFollowedByViewer=viewerFollowers.includes(p.profile_id);
+        return {profileId:p.profile_id,name:p.name,avatar:p.avatar||null,isFollowing,isFollowedByViewer,isFriend:isFollowing&&isFollowedByViewer};
+      });
+      this.send(ws,"people-search-results",{query:q,people});
       return;
     }
     if(event==="search-messages"){
@@ -560,7 +607,7 @@ export class PresenceShard extends DurableObject {
       const room=await queryOne(db,"SELECT * FROM rooms WHERE id=?",cleanString(d.roomId,40));if(!room||room.admin_client_id!==s.clientId){this.send(ws,"error-msg","Only the room admin can delete this room");return;}
       const members=await queryAll(db,"SELECT name,client_id FROM room_members WHERE room_id=?",room.id);
       await run(db,"DELETE FROM rooms WHERE id=?",room.id);await run(db,"DELETE FROM room_members WHERE room_id=?",room.id);await run(db,"DELETE FROM messages WHERE room_id=?",room.id);
-      for(const m of members){await this.fanout("room-deleted",{roomId:room.id},{scope:"user",name:m.name});await this.fanout("my-rooms",await myRoomsList(db,m.client_id),{scope:"clients",clientIds:[m.client_id]});}
+      for(const m of members){await this.fanout("room-deleted",{roomId:room.id},{scope:"clients",clientIds:[m.client_id]});await this.fanout("my-rooms",await myRoomsList(db,m.client_id),{scope:"clients",clientIds:[m.client_id]});}
       return;
     }
     if(event==="request-join"){
@@ -569,9 +616,9 @@ export class PresenceShard extends DurableObject {
       if(banned(room,s.clientId)){this.send(ws,"error-msg","You can't join this room right now");return;}
       const pending=parseJson(room.pending_requests,[]);if(pending.some(p=>p.clientId===s.clientId)){this.send(ws,"error-msg","Request already sent");return;}
       pending.push({clientId:s.clientId,name:s.name,ts:Date.now()});await run(db,"UPDATE rooms SET pending_requests=? WHERE id=?",JSON.stringify(pending),room.id);
-      const admins=await queryAll(db,"SELECT name FROM room_members WHERE room_id=? AND role IN ('admin','co-admin')",room.id);
-      const notif={type:"join-request",ts:Date.now(),read:false,roomId:room.id,roomName:room.name,roomIcon:room.icon,fromName:s.name,fromClientId:s.clientId};
-      for(const a of admins)await this.notifyUser(a.name,notif);await this.sendRoomUpdated(room.id);this.send(ws,"info-msg","Request sent to join "+room.name);return;
+      const admins=await queryAll(db,"SELECT client_id,name FROM room_members WHERE room_id=? AND role IN ('admin','co-admin')",room.id);
+      const notif={type:"join-request",ts:Date.now(),read:false,roomId:room.id,roomName:room.name,roomIcon:room.icon,fromName:s.name,fromClientId:s.clientId,fromProfileId:s.profileId||null};
+      for(const a of admins)await this.notifyClient(a.client_id,a.name,notif);await this.sendRoomUpdated(room.id);this.send(ws,"info-msg","Request sent to join "+room.name);return;
     }
     if(event==="respond-join"){
       const room=await queryOne(db,"SELECT * FROM rooms WHERE id=?",cleanString(d.roomId,40));if(!room)return;
@@ -582,41 +629,73 @@ export class PresenceShard extends DurableObject {
         await run(db,"INSERT OR IGNORE INTO room_members(room_id,client_id,name,role) VALUES(?,?,?,'member')",room.id,req.clientId,req.name);
         await this.fanout("my-rooms",await myRoomsList(db,req.clientId),{scope:"clients",clientIds:[req.clientId]});
       }
-      await this.notifyUser(req.name,{type:d.approve?"join-approved":"join-denied",ts:Date.now(),read:false,roomId:room.id,roomName:room.name,roomIcon:room.icon});
+      await this.notifyClient(req.clientId,req.name,{type:d.approve?"join-approved":"join-denied",ts:Date.now(),read:false,roomId:room.id,roomName:room.name,roomIcon:room.icon});
       await this.sendRoomUpdated(room.id);return;
     }
     if(event==="invite-to-room"){
       const room=await queryOne(db,"SELECT * FROM rooms WHERE id=?",cleanString(d.roomId,40));if(!room)return;
       const role=await this.getUserRoomRole(room.id,s.clientId);if(!roomPrivileged(room,s.clientId,role)){this.send(ws,"error-msg","Only room admins can invite people");return;}
-      const targetName=cleanString(d.name,24);if(!targetName||targetName.toLowerCase()===s.name.toLowerCase())return;
-      const profile=await queryOne(db,"SELECT client_id FROM profiles WHERE lower(name)=lower(?) ORDER BY updated_at DESC LIMIT 1",targetName);
-      if(!profile?.client_id){this.send(ws,"error-msg","Couldn't find that person");return;}
+      const targetProfileId=cleanString(d.profileId,64);
+      if(!targetProfileId){this.send(ws,"error-msg","Choose a person from the search results first");return;}
+      const profile=await queryOne(db,"SELECT profile_id,client_id,name FROM identities WHERE profile_id=?",targetProfileId);
+      if(!profile?.client_id){this.send(ws,"error-msg","That account couldn't be found. Ask them to sign in again.");return;}
+      if(profile.profile_id===s.profileId||profile.client_id===s.clientId){this.send(ws,"error-msg","You can't invite yourself");return;}
+      const targetName=profile.name;
+      if(room.admin_client_id===profile.client_id||await this.getUserRoomRole(room.id,profile.client_id)){this.send(ws,"error-msg",targetName+" is already in this room");return;}
       if(banned(room,profile.client_id)){this.send(ws,"error-msg",targetName+" is banned from that room");return;}
-      const invites=parseJson(room.invites,[]).filter(i=>i.clientId!==profile.client_id);
-      invites.push({clientId:profile.client_id,name:targetName,asCoAdmin:!!d.asCoAdmin,fromName:s.name,ts:Date.now()});
+      const currentInvites=parseJson(room.invites,[]);
+      if(currentInvites.some(i=>i.clientId===profile.client_id)){this.send(ws,"info-msg",targetName+" already has a pending invite");return;}
+      const invites=currentInvites;
+      invites.push({clientId:profile.client_id,profileId:profile.profile_id,name:targetName,asCoAdmin:!!d.asCoAdmin,fromName:s.name,fromProfileId:s.profileId||null,ts:Date.now()});
       await run(db,"UPDATE rooms SET invites=? WHERE id=?",JSON.stringify(invites),room.id);
-      await this.notifyUser(targetName,{type:d.asCoAdmin?"coadmin-invite":"room-invite",ts:Date.now(),read:false,roomId:room.id,roomName:room.name,roomIcon:room.icon,fromName:s.name,targetClientId:profile.client_id});
+      await this.notifyProfile(profile.profile_id,{type:d.asCoAdmin?"coadmin-invite":"room-invite",ts:Date.now(),read:false,roomId:room.id,roomName:room.name,roomIcon:room.icon,fromName:s.name,fromProfileId:s.profileId||null,targetClientId:profile.client_id});
       this.send(ws,"info-msg","Invite sent to "+targetName);return;
     }
     if(event==="respond-invite"){
       const room=await queryOne(db,"SELECT * FROM rooms WHERE id=?",cleanString(d.roomId,40));if(!room){this.send(ws,"error-msg","Room not found");return;}
       const invites=parseJson(room.invites,[]),idx=invites.findIndex(i=>i.clientId===s.clientId);if(idx<0){this.send(ws,"error-msg","That invite is no longer available");return;}
-      const inv=invites[idx];invites.splice(idx,1);await run(db,"UPDATE rooms SET invites=? WHERE id=?",JSON.stringify(invites),room.id);
-      if(!d.approve){await this.notifyUser(inv.fromName,{type:"invite-declined",ts:Date.now(),read:false,roomId:room.id,roomName:room.name,roomIcon:room.icon,fromName:s.name});return;}
+      const inv=invites[idx];invites.splice(idx,1);
+      await run(db,"UPDATE rooms SET invites=? WHERE id=?",JSON.stringify(invites),room.id);
+      if(d.approve&&banned(room,s.clientId)){this.send(ws,"error-msg","You can no longer join this room because you are banned");return;}
+      if(d.approve&&(await this.getUserRoomRole(room.id,s.clientId)||room.admin_client_id===s.clientId)){this.send(ws,"error-msg","You're already in that room");return;}
+      if(!d.approve){
+        if(inv.fromProfileId)await this.notifyProfile(inv.fromProfileId,{type:"invite-declined",ts:Date.now(),read:false,roomId:room.id,roomName:room.name,roomIcon:room.icon,fromName:s.name,fromProfileId:s.profileId||null});
+        else await this.notifyUser(inv.fromName,{type:"invite-declined",ts:Date.now(),read:false,roomId:room.id,roomName:room.name,roomIcon:room.icon,fromName:s.name});
+        return;
+      }
       await run(db,"INSERT INTO room_members(room_id,client_id,name,role) VALUES(?,?,?,?) ON CONFLICT(room_id,client_id) DO UPDATE SET name=excluded.name,role=excluded.role",room.id,s.clientId,s.name,inv.asCoAdmin?"co-admin":"member");
-      this.send(ws,"my-rooms",await myRoomsList(db,s.clientId));await this.notifyUser(inv.fromName,{type:"invite-accepted",ts:Date.now(),read:false,roomId:room.id,roomName:room.name,roomIcon:room.icon,fromName:s.name});await this.sendRoomUpdated(room.id);return;
+      this.send(ws,"my-rooms",await myRoomsList(db,s.clientId));
+      if(inv.fromProfileId)await this.notifyProfile(inv.fromProfileId,{type:"invite-accepted",ts:Date.now(),read:false,roomId:room.id,roomName:room.name,roomIcon:room.icon,fromName:s.name,fromProfileId:s.profileId||null});
+      else await this.notifyUser(inv.fromName,{type:"invite-accepted",ts:Date.now(),read:false,roomId:room.id,roomName:room.name,roomIcon:room.icon,fromName:s.name});
+      await this.sendRoomUpdated(room.id);return;
+    }
+    if(event==="promote-member"||event==="demote-member"){
+      const room=await queryOne(db,"SELECT * FROM rooms WHERE id=?",cleanString(d.roomId,40));if(!room)return;
+      const actorRole=await this.getUserRoomRole(room.id,s.clientId),target=await queryOne(db,"SELECT * FROM room_members WHERE room_id=? AND client_id=?",room.id,d.clientId);
+      if(!target||target.client_id===s.clientId){this.send(ws,"error-msg","That member couldn't be changed");return;}
+      const isOwner=room.admin_client_id===s.clientId,isCoAdmin=actorRole==="co-admin";
+      if(event==="promote-member"){
+        if((!isOwner&&!isCoAdmin)||target.role!=="member"){this.send(ws,"error-msg","Only room admins can promote members");return;}
+        await run(db,"UPDATE room_members SET role='co-admin' WHERE room_id=? AND client_id=?",room.id,target.client_id);
+        this.send(ws,"info-msg",target.name+" is now a co-admin");
+      }else{
+        if(!isOwner||target.role!=="co-admin"){this.send(ws,"error-msg","Only the room owner can remove co-admin access");return;}
+        await run(db,"UPDATE room_members SET role='member' WHERE room_id=? AND client_id=?",room.id,target.client_id);
+        this.send(ws,"info-msg",target.name+" is no longer a co-admin");
+      }
+      await this.sendRoomUpdated(room.id);return;
     }
     if(event==="kick-member"||event==="ban-member"){
       const room=await queryOne(db,"SELECT * FROM rooms WHERE id=?",cleanString(d.roomId,40));if(!room)return;
       const actorRole=await this.getUserRoomRole(room.id,s.clientId),target=await queryOne(db,"SELECT * FROM room_members WHERE room_id=? AND client_id=?",room.id,d.clientId);if(!target||target.client_id===s.clientId)return;
       const admin=room.admin_client_id===s.clientId,co=actorRole==="co-admin";
-      if(!admin&&(!co||target.role!=="member")){this.send(ws,"error-msg","You can't do that");return;}
+      if(target.role==="admin"||(!admin&&(!co||target.role!=="member"))){this.send(ws,"error-msg","You can't do that");return;}
       await run(db,"DELETE FROM room_members WHERE room_id=? AND client_id=?",room.id,target.client_id);
       if(event==="ban-member"){
         const duration={"1h":3600000,"1d":86400000,"1w":604800000,"30d":2592000000}[d.duration]||3600000;
         const bans=parseJson(room.bans,[]).filter(b=>b.clientId!==target.client_id);bans.push({clientId:target.client_id,name:target.name,until:Date.now()+duration});await run(db,"UPDATE rooms SET bans=? WHERE id=?",JSON.stringify(bans),room.id);
-        await this.notifyUser(target.name,{type:"banned",ts:Date.now(),read:false,roomId:room.id,roomName:room.name,roomIcon:room.icon,until:Date.now()+duration});
-      }else await this.notifyUser(target.name,{type:"kicked",ts:Date.now(),read:false,roomId:room.id,roomName:room.name,roomIcon:room.icon});
+        await this.notifyClient(target.client_id,target.name,{type:"banned",ts:Date.now(),read:false,roomId:room.id,roomName:room.name,roomIcon:room.icon,until:Date.now()+duration});
+      }else await this.notifyClient(target.client_id,target.name,{type:"kicked",ts:Date.now(),read:false,roomId:room.id,roomName:room.name,roomIcon:room.icon});
       await this.fanout("my-rooms",await myRoomsList(db,target.client_id),{scope:"clients",clientIds:[target.client_id]});
       await this.fanout("removed-from-room",{roomId:room.id},{scope:"clients",clientIds:[target.client_id]});
       await this.sendRoomUpdated(room.id);return;
@@ -684,7 +763,7 @@ export class PresenceShard extends DurableObject {
       const followers=parseJson(target.followers,[]),was=followers.includes(s.profileId);
       const next=event==="follow-profile"?(was?followers:[...followers,s.profileId]):followers.filter(x=>x!==s.profileId);
       await run(db,"UPDATE identities SET followers=?,updated_at=? WHERE profile_id=?",JSON.stringify(next),Date.now(),d.profileId);
-      if(event==="follow-profile"&&!was)await this.notifyUser(target.name,{type:"follow",ts:Date.now(),read:false,fromName:s.name,fromProfileId:s.profileId});
+      if(event==="follow-profile"&&!was)await this.notifyProfile(target.profile_id,{type:"follow",ts:Date.now(),read:false,fromName:s.name,fromProfileId:s.profileId});
       const fresh=await queryOne(db,"SELECT * FROM identities WHERE profile_id=?",d.profileId),viewer=await queryOne(db,"SELECT followers FROM identities WHERE profile_id=?",s.profileId);
       const viewerFollowers=parseJson(viewer?.followers,[]),stats=await profileCounts(db,fresh),isFollowedBy=viewerFollowers.includes(fresh.profile_id);
       const isFollowing=event==="follow-profile";
@@ -725,7 +804,7 @@ export class PresenceShard extends DurableObject {
       await run(db,"DELETE FROM room_members WHERE client_id=?",s.clientId);
       await run(db,"DELETE FROM profiles WHERE client_id=?",s.clientId);
       await run(db,"DELETE FROM identities WHERE client_id=?",s.clientId);
-      await run(db,"DELETE FROM notifications WHERE username_key=?",s.name.toLowerCase());
+      await run(db,"DELETE FROM notifications WHERE username_key IN (?,?)",s.name.toLowerCase(),"profile:"+String(s.profileId||""));
       this.send(ws,"account-deleted");await this.disconnect(ws);try{ws.close(1000,"Account deleted");}catch{}return;
     }
     this.send(ws,"error-msg","That action isn't supported by this GlassChat build yet.");
@@ -746,12 +825,11 @@ export class PresenceShard extends DurableObject {
       if(t&&!t.accepted&&t.requested_by!==s.profileId){
         await run(db,"UPDATE dm_threads SET accepted=1,updated_at=? WHERE thread_key=?",Date.now(),key);
         await this.fanout("dm-thread-status",{key,accepted:true},{scope:"profile",profileId:t.requested_by});
-        const requester=await queryOne(db,"SELECT name FROM identities WHERE profile_id=?",t.requested_by);
-        if(requester)await this.notifyUser(requester.name,{type:"dm-accepted",ts:Date.now(),read:false,fromName:s.name,fromProfileId:s.profileId});
+        await this.notifyProfile(t.requested_by,{type:"dm-accepted",ts:Date.now(),read:false,fromName:s.name,fromProfileId:s.profileId});
         this.send(ws,"dm-thread",{key,accepted:true,pending:false,isRequester:false,otherProfileId:target.profile_id});return;
       }
       await run(db,"INSERT INTO dm_threads(thread_key,participants,accepted,requested_by,messages,last_read,updated_at) VALUES(?,?,0,?,'[]','{}',?)",key,JSON.stringify([s.profileId,target.profile_id]),s.profileId,Date.now());
-      await this.notifyUser(target.name,{type:"dm-request",ts:Date.now(),read:false,fromName:s.name,fromProfileId:s.profileId,threadKey:key});
+      await this.notifyProfile(target.profile_id,{type:"dm-request",ts:Date.now(),read:false,fromName:s.name,fromProfileId:s.profileId,threadKey:key});
       this.send(ws,"dm-thread",{key,accepted:false,pending:true,isRequester:true,otherProfileId:target.profile_id});return;
     }
     const t=await queryOne(db,"SELECT * FROM dm_threads WHERE thread_key=?",event==="dm-request"?threadKey(s.profileId,d.profileId):d.threadKey);
@@ -761,7 +839,7 @@ export class PresenceShard extends DurableObject {
       if(d.approve)await run(db,"UPDATE dm_threads SET accepted=1,updated_at=? WHERE thread_key=?",Date.now(),t.thread_key);
       else await run(db,"DELETE FROM dm_threads WHERE thread_key=?",t.thread_key);
       await this.fanout("dm-thread-status",{key:t.thread_key,accepted:!!d.approve,declined:!d.approve},{scope:"profile",profileId:t.requested_by});
-      if(d.approve){const req=await queryOne(db,"SELECT name FROM identities WHERE profile_id=?",t.requested_by);if(req)await this.notifyUser(req.name,{type:"dm-accepted",ts:Date.now(),read:false,fromName:s.name,fromProfileId:s.profileId});}
+      if(d.approve)await this.notifyProfile(t.requested_by,{type:"dm-accepted",ts:Date.now(),read:false,fromName:s.name,fromProfileId:s.profileId});
       this.send(ws,"dm-thread-status",{key:t.thread_key,accepted:!!d.approve,declined:!d.approve});return;
     }
     if(event==="dm-open"){

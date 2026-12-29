@@ -1,6 +1,6 @@
 /* GlassChat shared sidebar and rail.
-   Loaded after app.js; both scripts share the same socket,
-   identity, and UI helpers. */
+   Loaded before app.js so the socket and shared UI helpers exist
+   before the main chat client initializes. */
 
 if (typeof $ === 'undefined') {
   window.$ = id => document.getElementById(id);
@@ -14,6 +14,55 @@ if (typeof socket === 'undefined') {
 function sbMyName() {
   return (typeof myName !== 'undefined' && myName) || '';
 }
+
+/* Keep secondary screens inside the sidebar's contextual surface.
+   The chat remains mounted while profiles, friends, room controls and
+   deleted messages are browsed, avoiding stacked full-screen windows. */
+function ensureRailFlyoutSection(name, flyoutId) {
+  const rail = $('side-rail');
+  let section = document.querySelector('.rail-section[data-section="' + name + '"]');
+  if (!section) {
+    section = document.createElement('div');
+    section.className = 'rail-section rail-programmatic-section';
+    section.dataset.section = name;
+    rail.appendChild(section);
+  }
+  let flyout = $(flyoutId);
+  if (!flyout) {
+    flyout = document.createElement('div');
+    flyout.id = flyoutId;
+    flyout.className = 'rail-flyout';
+    section.appendChild(flyout);
+  }
+  return { section, flyout };
+}
+function mountSidebarViews() {
+  const friendsSection = document.querySelector('.rail-section[data-section="friends"]');
+  const friendsView = $('friends-view');
+  if (friendsSection && friendsView) {
+    friendsView.classList.remove('hidden');
+    friendsView.classList.add('rail-flyout', 'rail-sidebar-view');
+    friendsSection.appendChild(friendsView);
+  }
+  const profile = $('profile-view');
+  if (profile) {
+    const { flyout } = ensureRailFlyoutSection('profilepage', 'profile-page-flyout');
+    profile.classList.remove('hidden');
+    profile.classList.add('rail-sidebar-view');
+    flyout.appendChild(profile);
+  }
+  const { flyout: settingsFlyout } = ensureRailFlyoutSection('roomsettings', 'room-settings-flyout');
+  settingsFlyout.setAttribute('aria-label', 'Room settings');
+  const deletedScreen = $('recently-deleted-screen');
+  const deletedCard = deletedScreen?.querySelector('.rd-card');
+  if (deletedCard) {
+    const { flyout } = ensureRailFlyoutSection('recentlydeleted', 'recently-deleted-flyout');
+    deletedCard.classList.remove('chat-card');
+    deletedCard.classList.add('rail-sidebar-view');
+    flyout.appendChild(deletedCard);
+  }
+}
+mountSidebarViews();
 
 /* Searchable emoji set for room icons — not exhaustive, but covers
    the common categories people actually reach for. */
@@ -217,10 +266,12 @@ function openIconPicker(roomId, anchorEl) {
 const BAN_DURATIONS = [['1h','1 hour'],['1d','1 day'],['1w','1 week'],['30d','30 days']];
 function openRoomSettings(anchorEl) {
   if (!currentRoomInfo || currentRoomId === 'general') return;
-  document.querySelectorAll('.room-settings-panel').forEach(m => m.remove());
+  const settingsHost = $('room-settings-flyout');
+  if (!settingsHost) return;
+  settingsHost.replaceChildren();
 
   const panel = document.createElement('div');
-  panel.className = 'glass room-settings-panel';
+  panel.className = 'room-settings-panel';
 
   const header = document.createElement('div');
   header.className = 'rs-header';
@@ -236,7 +287,7 @@ function openRoomSettings(anchorEl) {
   const closeBtn = document.createElement('button');
   closeBtn.className = 'rs-close';
   closeBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>';
-  closeBtn.addEventListener('click', () => panel.remove());
+  closeBtn.addEventListener('click', () => { settingsHost.replaceChildren(); collapseRailSections(); });
   header.appendChild(iconBtn); header.appendChild(title); header.appendChild(closeBtn);
   panel.appendChild(header);
   if (currentRoomInfo.isAdmin) {
@@ -270,16 +321,19 @@ function openRoomSettings(anchorEl) {
   inviteInput.autocomplete = 'off';
   const inviteBtn = document.createElement('button');
   inviteBtn.className = 'rs-action-btn rs-promote'; inviteBtn.textContent = 'Invite';
+  inviteBtn.disabled = true;
   const inviteCoBtn = document.createElement('button');
   inviteCoBtn.className = 'rs-action-btn rs-promote'; inviteCoBtn.textContent = '+Co';
   inviteCoBtn.title = 'Invite as co-admin';
+  inviteCoBtn.disabled = true;
   function doInvite(asCoAdmin) {
-    const name = inviteInput.value.trim();
-    if (!name) return;
-    socket.emit('invite-to-room', { roomId: currentRoomId, name, asCoAdmin });
+    const profileId = inviteInput.dataset.profileId || '';
+    if (!profileId) { showToast('Choose someone from the search results first'); inviteInput.focus(); return; }
+    inviteBtn.disabled = true; inviteCoBtn.disabled = true;
+    socket.emit('invite-to-room', { roomId: currentRoomId, profileId, asCoAdmin });
     inviteInput.value = '';
-    inviteResults.innerHTML = '';
-    showToast(`Invite sent to ${name}`);
+    delete inviteInput.dataset.profileId;
+    inviteResults.replaceChildren();
   }
   inviteBtn.addEventListener('click', () => doInvite(false));
   inviteCoBtn.addEventListener('click', () => doInvite(true));
@@ -288,14 +342,14 @@ function openRoomSettings(anchorEl) {
   inviteRow.hidden = !currentRoomInfo.isPrivileged;
   panel.appendChild(inviteRow);
 
-  /* Live results as you type — profiles only (not rooms), each with
-     its pfp, so you can see who you're actually inviting. Clicking a
-     result fills the exact name in; the Invite/+Co buttons above send it. */
+  /* Search selects an actual account (profile ID), never an ambiguous
+     display name. The backend revalidates membership and permissions. */
   const inviteResults = document.createElement('div');
   inviteResults.className = 'rs-invite-results';
   inviteResults.hidden = !currentRoomInfo.isPrivileged;
   panel.appendChild(inviteResults);
   let inviteSearchTimer = null;
+  let inviteSearchVersion = 0;
   function pfpSrc(name, avatar) {
     if (avatar) return avatar;
     if (typeof letterAvatarDataUrl === 'function' && typeof getTheme === 'function') {
@@ -304,35 +358,59 @@ function openRoomSettings(anchorEl) {
     return '';
   }
   async function runInviteSearch(q) {
-    if (!q) { inviteResults.innerHTML = ''; return; }
+    const version = ++inviteSearchVersion;
+    if (!q) { inviteResults.replaceChildren(); return; }
     try {
       const res = await fetch('/api/people/search?q=' + encodeURIComponent(q));
-      const people = (await res.json()).filter(p => p.name.toLowerCase() !== sbMyName().toLowerCase());
-      inviteResults.innerHTML = '';
-      if (!people.length) { inviteResults.innerHTML = '<div class="rs-invite-empty">No matching people</div>'; return; }
+      if (!res.ok) throw new Error('People search failed');
+      const found = await res.json();
+      if (version !== inviteSearchVersion || q !== inviteInput.value.trim()) return;
+      const people = (Array.isArray(found) ? found : []).filter(p => p.profileId && p.profileId !== myProfileId);
+      inviteResults.replaceChildren();
+      if (!people.length) { inviteResults.textContent = 'No matching people'; inviteResults.classList.add('rs-invite-empty'); return; }
+      inviteResults.classList.remove('rs-invite-empty');
       people.forEach(p => {
-        const row = document.createElement('div');
+        const row = document.createElement('button');
+        row.type = 'button';
         row.className = 'rs-invite-result-row';
+        row.setAttribute('aria-label', 'Select ' + p.name + ' to invite');
         const img = document.createElement('img');
         img.className = 'rs-invite-result-pfp';
+        img.alt = '';
         img.src = pfpSrc(p.name, p.avatar);
         const name = document.createElement('span');
         name.className = 'rs-invite-result-name'; name.textContent = p.name;
         if (p.profileId) {
-          name.classList.add('rs-invite-result-name-link');
-          name.title = `View ${p.name}'s profile`;
+          name.title = `Open ${p.name}'s profile`;
           name.addEventListener('click', e => {
             e.stopPropagation();
             if (typeof openProfilePage === 'function') openProfilePage(p.profileId);
           });
         }
-        row.appendChild(img); row.appendChild(name);
-        row.addEventListener('click', () => { inviteInput.value = p.name; inviteResults.innerHTML = ''; inviteInput.focus(); });
+        const status = document.createElement('span');
+        status.className = 'rs-invite-result-status';
+        status.textContent = p.isFriend ? 'Friend' : p.isFollowing ? 'Follows you' : '';
+        row.appendChild(img); row.appendChild(name); row.appendChild(status);
+        row.addEventListener('click', () => {
+          inviteInput.value = p.name;
+          inviteInput.dataset.profileId = p.profileId;
+          inviteBtn.disabled = false; inviteCoBtn.disabled = false;
+          inviteResults.replaceChildren();
+          inviteInput.focus();
+        });
         inviteResults.appendChild(row);
       });
-    } catch { inviteResults.innerHTML = ''; }
+    } catch {
+      if (version === inviteSearchVersion) {
+        inviteResults.replaceChildren();
+        inviteResults.textContent = 'People search is unavailable right now';
+        inviteResults.classList.add('rs-invite-empty');
+      }
+    }
   }
   inviteInput.addEventListener('input', e => {
+    delete inviteInput.dataset.profileId;
+    inviteBtn.disabled = true; inviteCoBtn.disabled = true;
     clearTimeout(inviteSearchTimer);
     const q = e.target.value.trim();
     inviteSearchTimer = setTimeout(() => runInviteSearch(q), 200);
@@ -354,7 +432,7 @@ function openRoomSettings(anchorEl) {
     name.textContent = m.name + (m.role !== 'member' ? ` · ${m.role}` : '');
     row.appendChild(name);
 
-    const canManageMember = m.name.toLowerCase() !== sbMyName().toLowerCase()
+    const canManageMember = m.clientId !== clientId
       && (currentRoomInfo.isAdmin ? m.role !== 'admin' : currentRoomInfo.isCoAdmin && m.role === 'member');
     if (canManageMember) {
       const actions = document.createElement('div');
@@ -363,18 +441,21 @@ function openRoomSettings(anchorEl) {
       if (m.role === 'member') {
         const promoteBtn = document.createElement('button');
         promoteBtn.className = 'rs-action-btn rs-promote'; promoteBtn.textContent = 'Promote';
-        promoteBtn.addEventListener('click', () => {
-          socket.emit('invite-to-room', { roomId: currentRoomId, name: m.name, asCoAdmin: true });
-          promoteBtn.textContent = 'Requested'; promoteBtn.disabled = true;
-        });
+        promoteBtn.title = 'Make this member a co-admin';
+        promoteBtn.addEventListener('click', () => socket.emit('promote-member', { roomId: currentRoomId, clientId: m.clientId }));
         actions.appendChild(promoteBtn);
+      } else if (m.role === 'co-admin' && currentRoomInfo.isAdmin) {
+        const demoteBtn = document.createElement('button');
+        demoteBtn.className = 'rs-action-btn rs-promote'; demoteBtn.textContent = 'Demote';
+        demoteBtn.title = 'Remove co-admin access';
+        demoteBtn.addEventListener('click', () => socket.emit('demote-member', { roomId: currentRoomId, clientId: m.clientId }));
+        actions.appendChild(demoteBtn);
       }
 
       const kickBtn = document.createElement('button');
       kickBtn.className = 'rs-action-btn rs-kick'; kickBtn.textContent = 'Kick';
       kickBtn.addEventListener('click', () => {
         socket.emit('kick-member', { roomId: currentRoomId, clientId: m.clientId });
-        row.remove();
       });
       actions.appendChild(kickBtn);
 
@@ -450,7 +531,6 @@ function openRoomSettings(anchorEl) {
         unban.textContent='Unban';
         unban.addEventListener('click',()=>{
           socket.emit('unban-member',{roomId:currentRoomId,clientId:b.clientId});
-          row.remove();
         });
         row.appendChild(unban);
       }
@@ -465,7 +545,8 @@ function openRoomSettings(anchorEl) {
     deleteBtn.addEventListener('click', () => {
       if (!confirm(`Delete "${currentRoomInfo.name}" for everyone? This can't be undone.`)) return;
       socket.emit('delete-room', { roomId: currentRoomId });
-      panel.remove();
+      settingsHost.replaceChildren();
+      collapseRailSections();
     });
     panel.appendChild(deleteBtn);
   } else {
@@ -475,17 +556,14 @@ function openRoomSettings(anchorEl) {
     leaveBtn.addEventListener('click', () => {
       if (!confirm(`Leave "${currentRoomInfo.name}"?`)) return;
       socket.emit('leave-room',{roomId:currentRoomId});
-      panel.remove();
+      settingsHost.replaceChildren();
+      collapseRailSections();
     });
     panel.appendChild(leaveBtn);
   }
 
-  document.body.appendChild(panel);
-  const r = anchorEl.getBoundingClientRect();
-  panel.style.top = Math.min(r.bottom + 8, window.innerHeight - 420) + 'px';
-  panel.style.left = Math.max(12, Math.min(r.left, window.innerWidth - 300)) + 'px';
-  const close = ev => { if (!panel.contains(ev.target) && ev.target !== anchorEl && !anchorEl.contains(ev.target)) { panel.remove(); document.removeEventListener('click', close); } };
-  setTimeout(() => document.addEventListener('click', close), 0);
+  settingsHost.appendChild(panel);
+  openRailSection('roomsettings');
 }
 (function wireRoomLabel() {
   const labelEl = document.getElementById('current-room-label');
@@ -598,32 +676,52 @@ function updateNotiBadge() {
   if (badge) badge.hidden = !notificationsList.some(n => !n.read);
 }
 
-/* ── room search (sidebar rail) — rooms only. Searching for a
-   specific person to invite happens from inside a room's settings
-   panel instead (see openRoomSettings' invite row below). ── */
+/* ── Sidebar discovery: rooms and people ── */
 let roomSearchTimer = null;
+let pendingRoomJoinButton = null;
+let activeSidebarSearchKind = 'rooms';
+let lastPeopleSearchQuery = '';
+function setSidebarSearchKind(kind, rerun=true) {
+  activeSidebarSearchKind = kind === 'people' ? 'people' : 'rooms';
+  const people = activeSidebarSearchKind === 'people';
+  document.querySelectorAll('[data-search-kind]').forEach(tab => {
+    const active = tab.dataset.searchKind === activeSidebarSearchKind;
+    tab.classList.toggle('active', active);
+    tab.setAttribute('aria-selected', active ? 'true' : 'false');
+  });
+  $('room-search-input').placeholder = people ? 'Search people to add...' : 'Search rooms...';
+  $('room-search-input').setAttribute('aria-label', people ? 'Search people' : 'Search rooms');
+  $('room-search-results').classList.toggle('hidden', people);
+  $('people-search-results').classList.toggle('hidden', !people);
+  if (rerun) {
+    const query = $('room-search-input').value.trim();
+    if (people) runPeopleSearch(query);
+    else runRoomSearch(query);
+  }
+}
 async function runRoomSearch(q) {
   const query=String(q||'').trim();
   try {
     const res = await fetch('/api/rooms/search?q=' + encodeURIComponent(query));
+    if (!res.ok) throw new Error('Room search failed');
     const rooms=await res.json();
-    if(query!==$('room-search-input').value.trim())return;
-    renderRoomSearchResults(rooms);
+    if(query!==$('room-search-input').value.trim()||activeSidebarSearchKind!=='rooms')return;
+    renderRoomSearchResults(Array.isArray(rooms)?rooms:[]);
   } catch {
-    if(query===$('room-search-input').value.trim())renderRoomSearchResults([]);
+    if(query===$('room-search-input').value.trim()&&activeSidebarSearchKind==='rooms')renderRoomSearchResults([]);
   }
 }
 function renderRoomSearchResults(rooms) {
   const box = $('room-search-results');
-  box.innerHTML = '';
+  box.replaceChildren();
   const myIds = new Set(myRooms.map(r => r.id));
   const roomResults = (rooms || []).filter(r => !myIds.has(r.id));
-
   if (!roomResults.length) {
-    box.innerHTML = '<div class="room-search-empty">No matching rooms</div>';
+    box.textContent = $('room-search-input').value.trim() ? 'No matching rooms' : 'Search for a room to join';
+    box.classList.add('room-search-empty');
     return;
   }
-
+  box.classList.remove('room-search-empty');
   roomResults.forEach(r => {
     const row = document.createElement('div');
     row.className = 'room-search-row';
@@ -641,10 +739,78 @@ function renderRoomSearchResults(rooms) {
     const btn = document.createElement('button');
     btn.className = 'room-search-join-btn'; btn.textContent = 'Ask to join';
     btn.addEventListener('click', () => {
+      if (pendingRoomJoinButton) return;
+      btn.disabled = true; btn.textContent = 'Sending…';
+      pendingRoomJoinButton = btn;
       socket.emit('request-join', { roomId: r.id });
-      btn.textContent = 'Requested'; btn.disabled = true;
     });
     row.appendChild(btn);
+    box.appendChild(row);
+  });
+}
+function runPeopleSearch(q) {
+  const query = String(q || '').trim();
+  lastPeopleSearchQuery = query;
+  if (!query) {
+    $('people-search-results').replaceChildren();
+    $('people-search-results').textContent = 'Search by a person\'s name to find and add them';
+    return;
+  }
+  $('people-search-results').textContent = 'Searching…';
+  socket.emit('search-people', { q: query });
+}
+function renderPeopleSearchResults(people, query) {
+  const box = $('people-search-results');
+  box.classList.remove('people-search-empty');
+  box.replaceChildren();
+  const results = (people || []).filter(person => person.profileId && person.profileId !== myProfileId);
+  if (!results.length) {
+    box.textContent = query ? 'No people matched that search' : 'Search by a person\'s name to find and add them';
+    box.classList.add('people-search-empty');
+    return;
+  }
+  box.classList.remove('people-search-empty');
+  results.forEach(person => {
+    const row = document.createElement('article');
+    row.className = 'people-search-row';
+    const avatar = document.createElement('img');
+    avatar.className = 'people-search-avatar';
+    avatar.alt = '';
+    avatar.src = person.avatar || (typeof letterAvatarDataUrl === 'function'
+      ? letterAvatarDataUrl(person.name, getTheme(currentThemeId)) : 'favicon-32.png');
+    const info = document.createElement('div');
+    info.className = 'people-search-info';
+    const name = document.createElement('button');
+    name.type = 'button';
+    name.className = 'people-search-name';
+    name.textContent = person.name;
+    name.addEventListener('click', () => {
+      if (typeof openProfilePage === 'function') openProfilePage(person.profileId);
+    });
+    const relation = document.createElement('span');
+    relation.className = 'people-search-relation';
+    relation.textContent = person.isFriend ? 'Friends'
+      : person.isFollowing ? 'Following'
+      : person.isFollowedByViewer ? 'Follows you' : 'Discover people';
+    info.appendChild(name); info.appendChild(relation);
+    const follow = document.createElement('button');
+    follow.type = 'button';
+    follow.className = 'people-search-follow';
+    follow.textContent = !myProfileId ? 'Set up profile' : person.isFollowing ? 'Unfollow'
+      : person.isFollowedByViewer ? 'Follow back' : 'Add friend';
+    follow.disabled = !myProfileId;
+    follow.title = !myProfileId ? 'Set up a 4-digit profile code to follow people' : '';
+    follow.setAttribute('aria-label', person.isFollowing ? 'Unfollow ' + person.name : 'Follow ' + person.name);
+    follow.addEventListener('click', e => {
+      e.stopPropagation();
+      follow.disabled = true;
+      follow.textContent = 'Saving…';
+      socket.emit(person.isFollowing ? 'unfollow-profile' : 'follow-profile', { profileId: person.profileId });
+    });
+    row.appendChild(avatar); row.appendChild(info); row.appendChild(follow);
+    row.addEventListener('dblclick', () => {
+      if (typeof openProfilePage === 'function') openProfilePage(person.profileId);
+    });
     box.appendChild(row);
   });
 }
@@ -659,6 +825,30 @@ socket.on('my-rooms', list => {
   updateCurrentRoomLabel();
 });
 socket.on('notifications', list => { notificationsList = list; renderNotiList(); });
+socket.on('info-msg', message => {
+  if (!pendingRoomJoinButton) return;
+  if (/^Request sent to join /i.test(String(message || ''))) {
+    pendingRoomJoinButton.textContent = 'Requested';
+    pendingRoomJoinButton.disabled = true;
+    pendingRoomJoinButton = null;
+  }
+});
+socket.on('error-msg', () => {
+  if (!pendingRoomJoinButton) return;
+  pendingRoomJoinButton.textContent = 'Ask to join';
+  pendingRoomJoinButton.disabled = false;
+  pendingRoomJoinButton = null;
+});
+socket.on('people-search-results', data => {
+  if (!isRailSectionOpen('roomsearch') || activeSidebarSearchKind !== 'people') return;
+  if (String(data.query || '').toLowerCase() !== $('room-search-input').value.trim().toLowerCase()) return;
+  renderPeopleSearchResults(data.people || [], data.query || '');
+});
+socket.on('profile-data', () => {
+  if (!isRailSectionOpen('roomsearch') || activeSidebarSearchKind !== 'people') return;
+  const q = $('room-search-input').value.trim();
+  if (q && q === lastPeopleSearchQuery) runPeopleSearch(q);
+});
 socket.on('notification', n => {
   notificationsList.unshift(n);
   renderNotiList();
@@ -686,10 +876,8 @@ socket.on('room-updated', room => {
   const idx = myRooms.findIndex(r => r.id === room.id);
   if (idx !== -1) myRooms[idx] = room; else myRooms.push(room);
   if (room.id === currentRoomId) currentRoomInfo = room;
-  const settings=document.querySelector('.room-settings-panel');
-  if(settings&&room.id===currentRoomId){
-    const title=settings.querySelector('.rs-title');if(title)title.textContent=room.name+' settings';
-    const input=settings.querySelector('.rs-rename-row input');if(input)input.value=room.name;
+  if(room.id===currentRoomId&&isRailSectionOpen('roomsettings')){
+    openRoomSettings($('current-room-label'));
   }
   renderRoomList();
   updateCurrentRoomLabel();
@@ -735,8 +923,18 @@ function showToast(msg) {
 
 /* ── rail interactions ── */
 let activeRailFlyout=null, activeRailMarker=null, activeRailSection=null;
-const railPanelTitles={notis:'Notifications',rooms:'Your rooms',roomsearch:'Discover rooms',profile:'Your profile'};
+const railPanelTitles={notis:'Notifications',rooms:'Your rooms',roomsearch:'Discover',friends:'Friends',profile:'Your profile',profilepage:'Profile',roomsettings:'Room settings',recentlydeleted:'Recently deleted'};
+function isRailSectionOpen(name){
+ return !!activeRailSection && activeRailSection.dataset.section===name && !$('rail-context-panel').classList.contains('hidden');
+}
+function openRailSection(name){
+ const section=document.querySelector('.rail-section[data-section="'+name+'"]');
+ if(!section)return;
+ if(activeRailSection===section)return;
+ toggleRailSection(name);
+}
 function collapseRailSections(){
+ if(activeRailSection?.dataset.section==='profilepage'&&typeof clearProfileViewTheme==='function')clearProfileViewTheme();
  if(activeRailFlyout&&activeRailMarker&&activeRailMarker.parentNode){activeRailMarker.parentNode.insertBefore(activeRailFlyout,activeRailMarker);activeRailMarker.remove();}
  activeRailFlyout=null;activeRailMarker=null;activeRailSection=null;
  document.querySelectorAll('.rail-section.section-expanded').forEach(s=>s.classList.remove('section-expanded'));
@@ -752,14 +950,29 @@ function toggleRailSection(name){
 if($('rail-context-close'))$('rail-context-close').addEventListener('click',collapseRailSections);
 if($('rail-notis-btn'))$('rail-notis-btn').addEventListener('click',()=>toggleRailSection('notis'));
 if($('rail-rooms-btn'))$('rail-rooms-btn').addEventListener('click',()=>toggleRailSection('rooms'));
-if($('rail-search-btn'))$('rail-search-btn').addEventListener('click',()=>{toggleRailSection('roomsearch');$('room-search-input').value='';runRoomSearch('');});
-if($('rail-friends-btn'))$('rail-friends-btn').addEventListener('click',()=>{collapseRailSections();if(typeof openFriendsPage==='function')openFriendsPage();});
+if($('rail-search-btn'))$('rail-search-btn').addEventListener('click',()=>{
+ openRailSection('roomsearch');
+ $('room-search-input').value='';
+ setSidebarSearchKind('rooms');
+ runRoomSearch('');
+});
+if($('rail-friends-btn'))$('rail-friends-btn').addEventListener('click',()=>{if(typeof openFriendsPage==='function')openFriendsPage();else openRailSection('friends');});
 if($('create-room-btn'))$('create-room-btn').addEventListener('click',()=>{$('create-room-form').classList.toggle('hidden');if(!$('create-room-form').classList.contains('hidden'))$('create-room-input').focus();});
 function submitCreateRoom(){const val=$('create-room-input').value.trim();if(!val)return;socket.emit('create-room',{name:val});$('create-room-input').value='';$('create-room-form').classList.add('hidden');}
 if($('create-room-submit'))$('create-room-submit').addEventListener('click',submitCreateRoom);
 if($('create-room-input'))$('create-room-input').addEventListener('keydown',e=>{if(e.key==='Enter')submitCreateRoom();});
-if($('room-search-input'))$('room-search-input').addEventListener('input',e=>{clearTimeout(roomSearchTimer);const q=e.target.value;roomSearchTimer=setTimeout(()=>runRoomSearch(q),140);});
-document.addEventListener('click',e=>{const r=$('side-rail'),p=$('rail-context-panel');if(r&&!r.contains(e.target)&&p&&!p.contains(e.target))collapseRailSections();});
+if($('room-search-input'))$('room-search-input').addEventListener('input',e=>{
+ clearTimeout(roomSearchTimer);
+ const q=e.target.value;
+ roomSearchTimer=setTimeout(()=>activeSidebarSearchKind==='people'?runPeopleSearch(q):runRoomSearch(q),160);
+});
+if($('rail-search-tabs'))$('rail-search-tabs').addEventListener('click',e=>{
+ const tab=e.target.closest('[data-search-kind]');
+ if(!tab)return;
+ setSidebarSearchKind(tab.dataset.searchKind);
+});
+// Context panels stay open while the user works in chat; they close only
+// from the panel close button or when another sidebar destination is chosen.
 function openMobileRail(){$('side-rail').classList.add('mobile-open');}function closeMobileRail(){$('side-rail').classList.remove('mobile-open');collapseRailSections();}
 if($('rail-toggle-btn'))$('rail-toggle-btn').addEventListener('click',()=>{$('side-rail').classList.contains('mobile-open')?closeMobileRail():openMobileRail();});
 if($('profile-rail-toggle-btn'))$('profile-rail-toggle-btn').addEventListener('click',()=>toggleRailSection('profile'));
@@ -769,5 +982,5 @@ document.addEventListener('keydown',e=>{
  if(e.key==='Escape'){if(activeRailSection){collapseRailSections();return;}const b=$('search-bar');if(b&&b.classList.contains('open')){$('search-input').value='';$('search-input').dispatchEvent(new Event('input',{bubbles:true}));$('search-btn').click();}return;}
  if(gcIsTypingTarget(e.target)||e.altKey)return;
  if(e.key==='/'&&!e.ctrlKey&&!e.metaKey){e.preventDefault();if($('chat-screen').classList.contains('hidden'))return;if(!$('search-bar').classList.contains('open'))$('search-btn').click();setTimeout(()=>$('search-input').focus(),0);}
- else if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();if($('chat-screen').classList.contains('hidden'))return;toggleRailSection('roomsearch');runRoomSearch('');setTimeout(()=>$('room-search-input').focus(),0);}
+ else if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();if($('chat-screen').classList.contains('hidden'))return;openRailSection('roomsearch');setSidebarSearchKind('rooms');setTimeout(()=>$('room-search-input').focus(),0);}
 });

@@ -619,7 +619,7 @@ socket.on('name-taken', () => {
   $('name-input').classList.remove('shake'); void $('name-input').offsetWidth; $('name-input').classList.add('shake');
 });
 socket.on('error-msg', msg => {
-  if (!$('profile-view').classList.contains('hidden')) {
+  if (typeof isRailSectionOpen === 'function' && isRailSectionOpen('profilepage')) {
     $(profilePageIsSelf ? 'profile-page-name-error' : 'profile-page-error').textContent = msg;
     return;
   }
@@ -713,7 +713,7 @@ $('profile-code-save-btn').addEventListener('click', () => {
 socket.on('code-changed', ({ code }) => {
   setMyCode(code);
   showToast('Your code is now ' + code);
-  if (profilePageIsSelf && !$('profile-view').classList.contains('hidden')) {
+  if (profilePageIsSelf && typeof isRailSectionOpen === 'function' && isRailSectionOpen('profilepage')) {
     $('profile-page-code-input').value = code;
   }
 });
@@ -760,7 +760,7 @@ $('profile-menu-save-btn').addEventListener('click', async () => {
 socket.on('profile-updated', ({ name, avatar }) => {
   myName = name; myAvatar = avatar;
   updateHeaderProfile();
-  if (profilePageIsSelf && !$('profile-view').classList.contains('hidden')) {
+  if (profilePageIsSelf && typeof isRailSectionOpen === 'function' && isRailSectionOpen('profilepage')) {
     $('profile-page-name-text').textContent = name;
     $('profile-page-name-input').value = name;
     if (avatar) $('profile-page-avatar').src = avatar;
@@ -1091,10 +1091,10 @@ document.addEventListener('click', e => {
 function openRecentlyDeleted() {
   $('more-menu').classList.remove('open');
   renderRecentlyDeletedList();
-  $('recently-deleted-screen').classList.remove('hidden');
+  if (typeof openRailSection === 'function') openRailSection('recentlydeleted');
 }
 function closeRecentlyDeleted() {
-  $('recently-deleted-screen').classList.add('hidden');
+  if (typeof collapseRailSections === 'function') collapseRailSections();
 }
 $('recently-deleted-btn').addEventListener('click', openRecentlyDeleted);
 $('rd-back-btn').addEventListener('click', closeRecentlyDeleted);
@@ -1142,13 +1142,14 @@ $('profile-rail-toggle-btn').addEventListener('click', () => {
    the shared card only (not the whole app's theme), and cleared the
    moment you leave it for chat or games. */
 function applyProfileViewTheme(themeId) {
-  const card = document.querySelector('.app-layout .chat-card');
+  if (typeof isRailSectionOpen !== 'function' || !isRailSectionOpen('profilepage')) return;
+  const card = $('rail-context-panel');
   if (!card) return;
   const theme = getTheme(themeId || currentThemeId);
   Object.entries(THEME_VAR_MAP).forEach(([key, cssVar]) => card.style.setProperty(cssVar, theme[key]));
 }
 function clearProfileViewTheme() {
-  const card = document.querySelector('.app-layout .chat-card');
+  const card = $('rail-context-panel');
   if (!card) return;
   Object.values(THEME_VAR_MAP).forEach(cssVar => card.style.removeProperty(cssVar));
 }
@@ -1384,21 +1385,18 @@ $('rail-avatar').addEventListener('click', e => {
 
 /* ?? Chat and profile view switching ?? */
 function showChatView() {
-  $('profile-view').classList.add('hidden');
-  $('friends-view').classList.add('hidden');
   clearProfileViewTheme();
   $('chat-view').classList.remove('hidden');
+  if (typeof collapseRailSections === 'function') collapseRailSections();
 }
 function showProfileView() {
-  $('chat-view').classList.add('hidden');
-  $('friends-view').classList.add('hidden');
-  $('profile-view').classList.remove('hidden');
+  $('chat-view').classList.remove('hidden');
+  if (typeof openRailSection === 'function') openRailSection('profilepage');
 }
 function showFriendsView() {
-  $('chat-view').classList.add('hidden');
-  $('profile-view').classList.add('hidden');
   clearProfileViewTheme();
-  $('friends-view').classList.remove('hidden');
+  $('chat-view').classList.remove('hidden');
+  if (typeof openRailSection === 'function') openRailSection('friends');
 }
 function renderFriendsList(people, count, query, append=false) {
   const list=$('friends-list');
@@ -1507,7 +1505,7 @@ $('friends-search-input').addEventListener('input',()=>{
 $('profile-followers-btn').addEventListener('click',()=>openProfileConnections('followers'));
 $('profile-following-btn').addEventListener('click',()=>openProfileConnections('following'));
 socket.on('friends-results',data=>{
-  if($('friends-view').classList.contains('hidden')||friendsMode!=='friends'||friendsReturnToProfile)return;
+  if(!isRailSectionOpen('friends')||friendsMode!=='friends'||friendsReturnToProfile)return;
   if(String(data.query||'')!==$('friends-search-input').value.trim())return;
   const offset=Number(data.offset)||0;
   if(offset!==friendsOffset)return;
@@ -1517,7 +1515,7 @@ socket.on('friends-results',data=>{
   friendsLoadingMore=false;
 });
 socket.on('profile-connections',data=>{
-  if($('friends-view').classList.contains('hidden')||data.profileId!==friendsTargetProfileId||data.type!==friendsMode)return;
+  if(!isRailSectionOpen('friends')||data.profileId!==friendsTargetProfileId||data.type!==friendsMode)return;
   if(String(data.query||'')!==$('friends-search-input').value.trim())return;
   const offset=Number(data.offset)||0;
   if(offset!==friendsOffset)return;

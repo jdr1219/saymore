@@ -162,8 +162,13 @@
           <span class="rail-label">Search</span>
         </button>
         <div class="rail-flyout" id="room-search-flyout">
-          <input class="rail-search-input" id="room-search-input" placeholder="Search rooms..." autocomplete="off"/>
+          <div class="rail-search-tabs" id="rail-search-tabs" role="tablist" aria-label="Search categories">
+            <button class="rail-search-tab active" type="button" role="tab" aria-selected="true" data-search-kind="rooms">Rooms</button>
+            <button class="rail-search-tab" type="button" role="tab" aria-selected="false" data-search-kind="people">People</button>
+          </div>
+          <input class="rail-search-input" id="room-search-input" placeholder="Search rooms..." autocomplete="off" aria-label="Search rooms"/>
           <div class="room-search-results" id="room-search-results"></div>
+          <div class="people-search-results hidden" id="people-search-results"></div>
         </div>
       </div>
 
