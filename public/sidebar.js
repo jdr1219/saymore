@@ -1,8 +1,6 @@
-/* ════════ Glass Chat — shared sidebar (rail) ════════
-   Loaded on index.html after app.js, and reuses its $, escapeHtml,
-   and identity. Games now lives inside index.html too (a toggled
-   view, not a separate page), so there's only ever one socket and
-   one identity to worry about. */
+/* GlassChat shared sidebar and rail.
+   Loaded after app.js; both scripts share the same socket,
+   identity, and UI helpers. */
 
 if (typeof $ === 'undefined') {
   window.$ = id => document.getElementById(id);
@@ -399,8 +397,6 @@ function openRoomSettings(anchorEl) {
   if (labelEl) labelEl.addEventListener('click', () => { if (currentRoomInfo.isPrivileged) openRoomSettings(labelEl); });
 })();
 
-/* Glass Games is now a view inside this same page, so switching a
-   room always happens live via the socket — no more cross-page nav. */
 function switchToRoom(roomId) {
   if (roomId === currentRoomId) return;
   socket.emit('switch-room', { roomId });
@@ -683,7 +679,3 @@ if ($('rail-toggle-btn')) $('rail-toggle-btn').addEventListener('click', () => {
   $('side-rail').classList.contains('mobile-open') ? closeMobileRail() : openMobileRail();
 });
 if ($('rail-backdrop')) $('rail-backdrop').addEventListener('click', closeMobileRail);
-
-/* Games-view active-page highlighting is handled by
-   showGamesView()/showChatView() in app.js now, since it's a
-   toggled view rather than a separate page. */

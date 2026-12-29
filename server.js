@@ -20,42 +20,6 @@ app.use(express.json({ limit: "2mb" }));
 app.use(express.static(path.join(__dirname, "public")));
 app.get("/health", (req, res) => res.send("ok"));
 
-/* ── Glass Games catalog ──────────────────────────────────
-   Scans public/games for .html files so the Glass Games menu
-   always reflects what's actually on disk — drop a new game's
-   html file in that folder and it shows up automatically on
-   next deploy, no code changes needed here. Display name comes
-   from the file's own <title> tag when it has a real one,
-   otherwise it's derived from the filename. */
-const GAMES_DIR = path.join(__dirname, "public", "games");
-function titleFromFilename(file) {
-  return file
-    .replace(/\.html?$/i, "")
-    .replace(/[-_]+/g, " ")
-    .replace(/\s+/g, " ")
-    .trim()
-    .replace(/\b\w/g, c => c.toUpperCase()) || file;
-}
-app.get("/api/games", (req, res) => {
-  let files = [];
-  try {
-    files = fs.readdirSync(GAMES_DIR).filter(f => /\.html?$/i.test(f));
-  } catch { files = []; }
-
-  const games = files.sort((a, b) => a.localeCompare(b)).map(file => {
-    let name = null;
-    try {
-      const html = fs.readFileSync(path.join(GAMES_DIR, file), "utf8");
-      const m = html.match(/<title>([^<]+)<\/title>/i);
-      const t = m && m[1].trim();
-      if (t && !/^document$/i.test(t)) name = t;
-    } catch { /* fall through to filename-derived name */ }
-    return { file, name: name || titleFromFilename(file) };
-  });
-
-  res.json(games);
-});
-
 /* Search/browse rooms — public discovery info only (name/icon/member
    count/admin), never membership or pending-request details. Empty
    query returns everything (capped) so the sidebar can browse too. */

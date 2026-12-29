@@ -644,10 +644,10 @@ body.select-mode-active .bubble { cursor:pointer; }
 .rail-avatar-btn img { width:100%; height:100%; object-fit:cover; border-radius:50%; }
 #profile-flyout { display:flex; flex-direction:column; }
 
-/* ── chat/games view toggle (both live inside the same .chat-card) ── */
+/* ?? chat/profile views inside the same .chat-card ?? */
 .chat-card { position:relative; }
-#chat-view, #games-view, #profile-view { display:flex; flex-direction:column; flex:1; min-height:0; }
-#chat-view.hidden, #games-view.hidden, #profile-view.hidden { display:none; }
+#chat-view, #profile-view { display:flex; flex-direction:column; flex:1; min-height:0; }
+#chat-view.hidden, #profile-view.hidden { display:none; }
 
 .rail-backdrop { display:none; }
 /* Full-screen but transparent: it only exists to catch a tap outside

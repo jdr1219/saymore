@@ -1,6 +1,6 @@
 /* ════════════════════════════════════════════════
    THEME DATA — shared between the chat app and any
-   other page in this project (e.g. Glass Games) so
+   other chat UI surfaces (such as profile views) so
    every surface recolors together. Loaded as a plain
    global (no modules/bundler in this project), so this
    <script> tag must come before any script that reads

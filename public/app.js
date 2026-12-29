@@ -4,7 +4,7 @@
 window.__isChatPage = true;
 
 /* THEMES, THEME_VAR_MAP, and getTheme() now live in themes-data.js
-   (shared with Glass Games and any future page) — loaded via a
+   (shared across the GlassChat interface) — loaded via a
    <script> tag in index.html before this file. */
 function parseColorStr(str) {
   str = String(str).trim();
@@ -1320,52 +1320,16 @@ $('rail-avatar').addEventListener('click', e => {
   openProfilePage(null);
 });
 
-/* ════════════════════════════════════════════════
-   CHAT / GAMES view toggle — Glass Games lives inside this same
-   page now (no more separate games.html) so there's one socket,
-   one identity, and one theme application — no cross-page flash
-   or duplicate-join bugs.
-════════════════════════════════════════════════ */
-let gamesLoadedOnce = false;
-let inGamesView = false;
-const GAMES_ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="6" y1="12" x2="10" y2="12"/><line x1="8" y1="10" x2="8" y2="14"/><circle cx="15" cy="13" r="1"/><circle cx="18" cy="11" r="1"/><rect x="2" y="6" width="20" height="12" rx="6"/></svg>';
-const CHAT_ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>';
-function showGamesView() {
-  inGamesView = true;
-  $('chat-view').classList.add('hidden');
-  $('profile-view').classList.add('hidden');
-  clearProfileViewTheme();
-  $('games-view').classList.remove('hidden');
-  $('rail-games-icon').innerHTML = CHAT_ICON_SVG;
-  $('rail-games-label').textContent = 'Chat';
-  $('rail-games-btn').title = 'Back to chat';
-  if (!gamesLoadedOnce && typeof loadGames === 'function') { gamesLoadedOnce = true; loadGames(); }
-}
+/* ?? Chat and profile view switching ?? */
 function showChatView() {
-  inGamesView = false;
-  $('games-view').classList.add('hidden');
   $('profile-view').classList.add('hidden');
   clearProfileViewTheme();
   $('chat-view').classList.remove('hidden');
-  $('rail-games-icon').innerHTML = GAMES_ICON_SVG;
-  $('rail-games-label').textContent = 'Play More';
-  $('rail-games-btn').title = 'Play More';
 }
-/* PROFILE — a third view alongside chat/games, sharing the same
-   card and sidebar, so quick-room icons and the rail nav stay put
-   no matter which of the three you're looking at. */
 function showProfileView() {
-  inGamesView = false;
   $('chat-view').classList.add('hidden');
-  $('games-view').classList.add('hidden');
   $('profile-view').classList.remove('hidden');
 }
-/* No back arrow — the sidebar is the only nav. Clicking Glass Games
-   again while already there just takes you back to chat. */
-$('rail-games-btn').addEventListener('click', () => inGamesView ? showChatView() : showGamesView());
-$('games-rail-toggle-btn').addEventListener('click', () => {
-  $('side-rail').classList.contains('mobile-open') ? closeMobileRail() : openMobileRail();
-});
 
 function renderRecentlyDeletedList() {
   const list = $('recently-deleted-list');

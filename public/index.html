@@ -10,7 +10,6 @@
 <link rel="preconnect" href="https://fonts.googleapis.com"/>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet"/>
 <link rel="stylesheet" href="style.css"/>
-<link rel="stylesheet" href="games.css"/>
 <script>
   // 100vh on mobile browsers is measured against the largest possible
   // viewport (as if the address bar were hidden), which is taller than
@@ -41,7 +40,7 @@
         <img src="apple-touch-icon.png" alt="Say More" class="welcome-logo-img"/>
       </div>
       <h1 class="login-title welcome-title">Welcome to Say More</h1>
-      <p class="login-sub welcome-sub">Real-time chat and games with the people you actually talk to. Let's get your profile set up.</p>
+      <p class="login-sub welcome-sub">Real-time chat with the people you actually talk to. Let's get your profile set up.</p>
       <button class="join-btn" id="welcome-start-btn">Get Started</button>
       <button class="signin-toggle-btn" id="welcome-signin-toggle-btn" type="button">Already have an account? Sign in</button>
     </div>
@@ -165,13 +164,6 @@
           <input class="rail-search-input" id="room-search-input" placeholder="Search rooms..." autocomplete="off"/>
           <div class="room-search-results" id="room-search-results"></div>
         </div>
-      </div>
-
-      <div class="rail-section rail-link" data-section="games">
-        <button class="rail-row" id="rail-games-btn" type="button" title="Play More">
-          <span class="rail-icon-btn" id="rail-games-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="6" y1="12" x2="10" y2="12"/><line x1="8" y1="10" x2="8" y2="14"/><circle cx="15" cy="13" r="1"/><circle cx="18" cy="11" r="1"/><rect x="2" y="6" width="20" height="12" rx="6"/></svg></span>
-          <span class="rail-label" id="rail-games-label">Play More</span>
-        </button>
       </div>
 
       <div class="rail-quick-rooms" id="rail-quick-rooms"></div>
@@ -306,25 +298,6 @@
     </footer>
     </div>
 
-    <div id="games-view" class="hidden">
-      <header class="chat-header">
-        <div class="header-left">
-          <button class="icon-btn rail-toggle-btn" id="games-rail-toggle-btn" title="Menu" type="button">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/></svg>
-          </button>
-        </div>
-        <div class="current-room-label" id="games-title-label">
-          <span class="current-room-icon" id="games-title-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="6" y1="12" x2="10" y2="12"/><line x1="8" y1="10" x2="8" y2="14"/><circle cx="15" cy="13" r="1"/><circle cx="18" cy="11" r="1"/><rect x="2" y="6" width="20" height="12" rx="6"/></svg></span>
-          <span class="current-room-name" id="games-title-name">Play More</span>
-        </div>
-        <div class="header-right"></div>
-      </header>
-      <div class="games-body" id="games-body">
-        <input type="text" id="games-search" class="games-search-input" placeholder="Search games..." autocomplete="off"/>
-        <div id="games-results"></div>
-      </div>
-    </div>
-
     <!-- PROFILE — its own view inside the same card/sidebar as chat and
          games (own, editable; or someone else's, read-only + follow + DM) -->
     <div id="profile-view" class="hidden">
@@ -426,7 +399,6 @@
 <script src="themes-data.js"></script>
 <script src="sidebar.js"></script>
 <script src="app.js"></script>
-<script src="games.js"></script>
 
 </body>
 </html>
