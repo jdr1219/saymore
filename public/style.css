@@ -819,3 +819,14 @@ body.select-mode-active .bubble { cursor:pointer; }
  .rail-context-panel .rd-row{align-items:flex-start;flex-direction:column}
  .rail-context-panel .rd-actions{width:100%}
 }
+
+/* Mobile chat-card height fix: keep the card fixed to the available viewport.
+   This must follow the desktop positioning safety rule above. */
+@media (max-width:720px){
+  .app-layout .chat-card{position:fixed;inset:10px 10px calc(94px + env(safe-area-inset-bottom));height:auto;min-height:0;max-height:none}
+  .app-layout #chat-view{height:100%;min-height:0;flex:1}
+  .app-layout .messages{min-height:0;flex:1 1 auto}
+  .app-layout .input-area{flex-shrink:0;padding:10px 12px max(12px,env(safe-area-inset-bottom));gap:8px}
+  .app-layout .msg-input{min-width:0;font-size:16px;padding:11px 13px}
+  .app-layout .send-btn,.app-layout .attach-btn{width:42px;height:42px;min-width:42px}
+}
