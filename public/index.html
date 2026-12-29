@@ -143,6 +143,7 @@
           <span class="rail-label">Rooms</span>
         </button>
         <div class="rail-flyout" id="rooms-flyout">
+          <input class="rail-search-input my-room-search" id="my-room-filter" placeholder="Filter your rooms..." autocomplete="off"/>
           <div class="room-list" id="room-list"></div>
           <button class="rail-create-btn" id="create-room-btn" type="button">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
@@ -166,6 +167,12 @@
         </div>
       </div>
 
+      <div class="rail-section" data-section="friends">
+        <button class="rail-row" id="rail-friends-btn" type="button" title="Friends">
+          <span class="rail-icon-btn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg></span>
+          <span class="rail-label">Friends</span>
+        </button>
+      </div>
       <div class="rail-quick-rooms" id="rail-quick-rooms"></div>
       <div class="rail-spacer"></div>
 
@@ -198,7 +205,8 @@
           </div>
         </div>
       </div>
-    </nav>
+</nav>
+    <section class="glass rail-context-panel hidden" id="rail-context-panel" aria-hidden="true" aria-labelledby="rail-context-title"><header class="rail-context-header"><h2 id="rail-context-title">Navigation</h2><button class="rail-context-close" id="rail-context-close" type="button" aria-label="Close panel">×</button></header><div class="rail-context-content" id="rail-context-content"></div></section>
 
     <div class="glass chat-card">
     <div id="chat-view">
@@ -258,8 +266,9 @@
     </div>
 
     <div class="search-bar" id="search-bar">
-      <input type="text" id="search-input" placeholder="Search messages..." autocomplete="off"/>
+      <input type="text" id="search-input" placeholder="Search all messages..." autocomplete="off"/>
     </div>
+    <div class="message-search-results hidden" id="message-search-results"></div>
 
     <div class="messages" id="messages"></div>
 
@@ -344,7 +353,11 @@
           <button class="follow-btn hidden" id="profile-page-follow-btn" type="button">Follow</button>
           <button class="message-btn hidden" id="profile-page-message-btn" type="button">Message</button>
         </div>
-        <div class="profile-page-follower-count" id="profile-page-follower-count"></div>
+        <div class="profile-page-social-stats" id="profile-page-social-stats">
+          <button type="button" class="profile-stat-btn" id="profile-followers-btn"><strong id="profile-page-follower-count">0</strong><span>Followers</span></button>
+          <button type="button" class="profile-stat-btn" id="profile-following-btn"><strong id="profile-page-following-count">0</strong><span>Following</span></button>
+          <span class="profile-friend-label hidden" id="profile-page-friend-label">Friends</span>
+        </div>
 
         <div class="profile-page-section-label">Bio</div>
         <p class="profile-page-bio-text" id="profile-page-bio-text"></p>
@@ -375,6 +388,30 @@
         </div>
       </div>
     </div>
+    <div id="friends-view" class="hidden">
+      <header class="chat-header friends-header">
+        <div class="header-left">
+          <button class="icon-btn" id="friends-back-btn" title="Back to chat" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+          </button>
+        </div>
+        <span class="header-title" id="friends-page-title">Friends</span>
+        <div class="header-right"></div>
+      </header>
+      <div class="friends-page-body">
+        <div class="friends-tabs" id="friends-tabs">
+          <button type="button" class="friends-tab active" data-kind="friends">Friends</button>
+          <button type="button" class="friends-tab" data-kind="followers">Followers</button>
+          <button type="button" class="friends-tab" data-kind="following">Following</button>
+        </div>
+        <div class="friends-search-wrap">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
+          <input id="friends-search-input" type="search" placeholder="Search people..." autocomplete="off"/>
+        </div>
+        <div class="friends-list-meta" id="friends-list-meta"></div>
+        <div class="friends-list" id="friends-list"></div>
+      </div>
+    </div>
     </div>
   </div>
 </div>
@@ -395,7 +432,7 @@
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r134/three.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/vanta@0.5.24/dist/vanta.fog.min.js"></script>
-<script src="/socket.io/socket.io.js"></script>
+<script src="gc-socket.js"></script>
 <script src="themes-data.js"></script>
 <script src="sidebar.js"></script>
 <script src="app.js"></script>

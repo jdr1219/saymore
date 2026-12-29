@@ -26,7 +26,7 @@ app.get("/health", (req, res) => res.send("ok"));
 app.get("/api/rooms/search", (req, res) => {
   const q = String(req.query.q || "").toLowerCase().trim();
   const results = Object.values(rooms)
-    .filter(r => !q || r.name.toLowerCase().includes(q))
+    .filter(r => gcSearchScore(q,r.name)>0)
     .sort((a, b) => b.createdAt - a.createdAt)
     .slice(0, 25)
     .map(r => ({ id: r.id, name: r.name, icon: r.icon, memberCount: r.members.length, adminName: r.adminName }));
@@ -46,7 +46,7 @@ app.get("/api/people/search", (req, res) => {
     if (!existing || (existing.updatedAt || 0) < (p.updatedAt || 0)) byName.set(key, p);
   }
   const results = [...byName.values()]
-    .filter(p => !q || p.name.toLowerCase().includes(q))
+    .filter(p => gcSearchScore(q,p.name)>0)
     .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
     .slice(0, 20)
     .map(p => {
@@ -60,6 +60,17 @@ app.get("/api/people/search", (req, res) => {
   res.json(results);
 });
 
+function gcEditDistance(a,b){
+ if(a===b)return 0;if(!a.length)return b.length;if(!b.length)return a.length;
+ const d=Array.from({length:a.length+1},(_,i)=>[i]);for(let j=0;j<=b.length;j++)d[0][j]=j;
+ for(let i=1;i<=a.length;i++)for(let j=1;j<=b.length;j++){const c=a[i-1]===b[j-1]?0:1;d[i][j]=Math.min(d[i-1][j]+1,d[i][j-1]+1,d[i-1][j-1]+c);if(i>1&&j>1&&a[i-1]===b[j-2]&&a[i-2]===b[j-1])d[i][j]=Math.min(d[i][j],d[i-2][j-2]+1);}
+ return d[a.length][b.length];
+}
+function gcSearchScore(query,label){
+ const q=String(query||'').toLowerCase().trim(),v=String(label||'').toLowerCase();if(!q)return 1;if(v===q)return 100;if(v.startsWith(q))return 80;if(v.includes(q))return 65;
+ const words=v.split(/[^a-z0-9]+/).filter(Boolean),tokens=q.split(/[^a-z0-9]+/).filter(Boolean);let score=0;
+ for(const token of tokens){let best=0;for(const word of words){if(word.startsWith(token))best=Math.max(best,50-Math.abs(word.length-token.length));const max=token.length>=7?2:token.length>=4?1:0;if(max&&Math.abs(word.length-token.length)<=max){const d=gcEditDistance(token,word);if(d<=max)best=Math.max(best,42-d*8);}}if(!best)return 0;score+=best;}return score;
+}
 function getClientIp(req) {
   const xff = req.headers["x-forwarded-for"];
   if (xff) return xff.split(",")[0].trim();

@@ -71,6 +71,8 @@ function updateCurrentRoomLabel() {
 function topRecentRooms(n = 5) {
   return [...myRooms].sort((a, b) => getRoomRecency(b.id) - getRoomRecency(a.id)).slice(0, n);
 }
+let myRoomQuery = '';
+if ($('my-room-filter')) $('my-room-filter').addEventListener('input', e => { myRoomQuery = e.target.value.trim().toLowerCase(); renderRoomList(); });
 function renderRoomList() {
   renderQuickRooms();
   const list = $('room-list');
@@ -79,30 +81,31 @@ function renderRoomList() {
     list.innerHTML = '<div class="room-list-empty">No rooms yet</div>';
     return;
   }
-  const sorted = [...myRooms].sort((a, b) => getRoomRecency(b.id) - getRoomRecency(a.id));
-  const top = sorted.slice(0, 5);
-  top.forEach(room => {
+  const sorted = [...myRooms]
+    .sort((a,b) => (a.id === 'general' ? -1 : b.id === 'general' ? 1 : getRoomRecency(b.id)-getRoomRecency(a.id)))
+    .filter(room => !myRoomQuery || room.name.toLowerCase().includes(myRoomQuery));
+  if (!sorted.length) {
+    list.innerHTML = '<div class="room-list-empty">No rooms match that search</div>';
+    return;
+  }
+  sorted.forEach(room => {
     const row = document.createElement('div');
     row.className = 'room-row' + (room.id === currentRoomId ? ' active' : '');
     row.dataset.roomId = room.id;
-
     const icon = document.createElement('span');
     icon.className = 'room-row-icon';
     setRoomIconEl(icon, room);
     row.appendChild(icon);
-
     const name = document.createElement('span');
     name.className = 'room-row-name';
     name.textContent = room.name;
     row.appendChild(name);
-
     if (room.isAdmin || room.isCoAdmin) {
       const badge = document.createElement('span');
       badge.className = 'room-row-admin-badge';
       badge.textContent = room.isAdmin ? 'ADMIN' : 'CO-ADMIN';
       row.appendChild(badge);
     }
-
     const unread = unreadMap[room.id] || 0;
     if (unread > 0 && room.id !== currentRoomId) {
       const dot = document.createElement('span');
@@ -110,16 +113,24 @@ function renderRoomList() {
       dot.textContent = unread > 9 ? '9+' : String(unread);
       row.appendChild(dot);
     }
-
     row.addEventListener('click', () => switchToRoom(room.id));
+    row.addEventListener('contextmenu', e => {
+      if (room.id === 'general') return;
+      e.preventDefault();
+      if (room.id !== currentRoomId) {
+        socket.emit('switch-room',{roomId:room.id});
+        currentRoomId=room.id;
+        currentRoomInfo=room;
+        touchRoomRecency(room.id);
+        updateCurrentRoomLabel();
+        renderRoomList();
+        collapseRailSections();
+        if(typeof showChatView==='function')showChatView();
+      }
+      if (typeof openRoomSettings === 'function') openRoomSettings(row);
+    });
     list.appendChild(row);
   });
-  if (sorted.length > 5) {
-    const more = document.createElement('div');
-    more.className = 'room-list-more';
-    more.textContent = `+${sorted.length - 5} more room${sorted.length - 5 === 1 ? '' : 's'}`;
-    list.appendChild(more);
-  }
 }
 
 /* Quick-access room icons, always visible in the rail's empty space
@@ -205,7 +216,7 @@ function openIconPicker(roomId, anchorEl) {
    than a heavy full-screen dark modal. */
 const BAN_DURATIONS = [['1h','1 hour'],['1d','1 day'],['1w','1 week'],['30d','30 days']];
 function openRoomSettings(anchorEl) {
-  if (!currentRoomInfo.isPrivileged) return;
+  if (!currentRoomInfo || currentRoomId === 'general') return;
   document.querySelectorAll('.room-settings-panel').forEach(m => m.remove());
 
   const panel = document.createElement('div');
@@ -217,6 +228,7 @@ function openRoomSettings(anchorEl) {
   iconBtn.className = 'rs-icon-btn';
   iconBtn.textContent = currentRoomInfo.icon || '💬';
   iconBtn.title = 'Change room icon';
+  iconBtn.hidden = !currentRoomInfo.isPrivileged;
   iconBtn.addEventListener('click', e => { e.stopPropagation(); openIconPicker(currentRoomId, iconBtn); });
   const title = document.createElement('div');
   title.className = 'rs-title';
@@ -227,6 +239,28 @@ function openRoomSettings(anchorEl) {
   closeBtn.addEventListener('click', () => panel.remove());
   header.appendChild(iconBtn); header.appendChild(title); header.appendChild(closeBtn);
   panel.appendChild(header);
+  if (currentRoomInfo.isAdmin) {
+    const renameRow = document.createElement('div');
+    renameRow.className = 'rs-rename-row';
+    const renameInput = document.createElement('input');
+    renameInput.className = 'rs-invite-input';
+    renameInput.value = currentRoomInfo.name;
+    renameInput.maxLength = 30;
+    renameInput.setAttribute('aria-label','Room name');
+    const renameBtn = document.createElement('button');
+    renameBtn.className = 'rs-action-btn rs-promote';
+    renameBtn.textContent = 'Rename';
+    const submitRename = () => {
+      const next = renameInput.value.trim();
+      if (next.length < 2) { showToast('Room names need at least 2 characters'); return; }
+      if (next === currentRoomInfo.name) return;
+      socket.emit('rename-room',{roomId:currentRoomId,name:next});
+    };
+    renameBtn.addEventListener('click',submitRename);
+    renameInput.addEventListener('keydown',e=>{if(e.key==='Enter')submitRename();});
+    renameRow.appendChild(renameInput);renameRow.appendChild(renameBtn);
+    panel.appendChild(renameRow);
+  }
 
   const inviteRow = document.createElement('div');
   inviteRow.className = 'rs-invite-row';
@@ -251,6 +285,7 @@ function openRoomSettings(anchorEl) {
   inviteCoBtn.addEventListener('click', () => doInvite(true));
   inviteInput.addEventListener('keydown', e => { if (e.key === 'Enter') doInvite(false); });
   inviteRow.appendChild(inviteInput); inviteRow.appendChild(inviteBtn); inviteRow.appendChild(inviteCoBtn);
+  inviteRow.hidden = !currentRoomInfo.isPrivileged;
   panel.appendChild(inviteRow);
 
   /* Live results as you type — profiles only (not rooms), each with
@@ -258,6 +293,7 @@ function openRoomSettings(anchorEl) {
      result fills the exact name in; the Invite/+Co buttons above send it. */
   const inviteResults = document.createElement('div');
   inviteResults.className = 'rs-invite-results';
+  inviteResults.hidden = !currentRoomInfo.isPrivileged;
   panel.appendChild(inviteResults);
   let inviteSearchTimer = null;
   function pfpSrc(name, avatar) {
@@ -305,7 +341,9 @@ function openRoomSettings(anchorEl) {
   const list = document.createElement('div');
   list.className = 'rs-members-list';
   const members = currentRoomInfo.members || [];
-  if (!members.length) {
+  if (!currentRoomInfo.isPrivileged) {
+    list.innerHTML = '<div class="rs-empty">Member management is available to room admins.</div>';
+  } else if (!members.length) {
     list.innerHTML = '<div class="rs-empty">No members yet</div>';
   }
   members.forEach(m => {
@@ -316,7 +354,9 @@ function openRoomSettings(anchorEl) {
     name.textContent = m.name + (m.role !== 'member' ? ` · ${m.role}` : '');
     row.appendChild(name);
 
-    if (m.role !== 'admin' && m.name.toLowerCase() !== sbMyName().toLowerCase()) {
+    const canManageMember = m.name.toLowerCase() !== sbMyName().toLowerCase()
+      && (currentRoomInfo.isAdmin ? m.role !== 'admin' : currentRoomInfo.isCoAdmin && m.role === 'member');
+    if (canManageMember) {
       const actions = document.createElement('div');
       actions.className = 'rs-member-actions';
 
@@ -360,6 +400,39 @@ function openRoomSettings(anchorEl) {
   });
   panel.appendChild(list);
 
+  const pendingRequests = currentRoomInfo.pendingRequests || [];
+  if (currentRoomInfo.isPrivileged && pendingRequests.length) {
+    const pendingLabel=document.createElement('div');
+    pendingLabel.className='rs-section-label';
+    pendingLabel.textContent='Join requests';
+    panel.appendChild(pendingLabel);
+    pendingRequests.forEach(request=>{
+      const row=document.createElement('div');
+      row.className='rs-ban-row rs-pending-row';
+      const label=document.createElement('span');
+      label.textContent=request.name;
+      const actions=document.createElement('div');
+      actions.className='rs-member-actions';
+      const approve=document.createElement('button');
+      approve.className='rs-action-btn rs-promote';
+      approve.textContent='Approve';
+      approve.addEventListener('click',()=>{
+        socket.emit('respond-join',{roomId:currentRoomId,requesterClientId:request.clientId,approve:true});
+        approve.disabled=true;approve.textContent='Sent';
+      });
+      const decline=document.createElement('button');
+      decline.className='rs-action-btn rs-kick';
+      decline.textContent='Decline';
+      decline.addEventListener('click',()=>{
+        socket.emit('respond-join',{roomId:currentRoomId,requesterClientId:request.clientId,approve:false});
+        row.remove();
+      });
+      actions.appendChild(approve);actions.appendChild(decline);
+      row.appendChild(label);row.appendChild(actions);
+      panel.appendChild(row);
+    });
+  }
+
   const bans = currentRoomInfo.bans || [];
   if (bans.length) {
     const bansLabel = document.createElement('div');
@@ -368,7 +441,19 @@ function openRoomSettings(anchorEl) {
     bans.forEach(b => {
       const row = document.createElement('div');
       row.className = 'rs-ban-row';
-      row.textContent = `${b.name} — until ${new Date(b.until).toLocaleString()}`;
+      const label=document.createElement('span');
+      label.textContent = `${b.name} — until ${new Date(b.until).toLocaleString()}`;
+      row.appendChild(label);
+      if(currentRoomInfo.isAdmin){
+        const unban=document.createElement('button');
+        unban.className='rs-action-btn rs-promote';
+        unban.textContent='Unban';
+        unban.addEventListener('click',()=>{
+          socket.emit('unban-member',{roomId:currentRoomId,clientId:b.clientId});
+          row.remove();
+        });
+        row.appendChild(unban);
+      }
       panel.appendChild(row);
     });
   }
@@ -383,6 +468,16 @@ function openRoomSettings(anchorEl) {
       panel.remove();
     });
     panel.appendChild(deleteBtn);
+  } else {
+    const leaveBtn = document.createElement('button');
+    leaveBtn.className = 'rs-leave-room-btn';
+    leaveBtn.textContent = 'Leave Room';
+    leaveBtn.addEventListener('click', () => {
+      if (!confirm(`Leave "${currentRoomInfo.name}"?`)) return;
+      socket.emit('leave-room',{roomId:currentRoomId});
+      panel.remove();
+    });
+    panel.appendChild(leaveBtn);
   }
 
   document.body.appendChild(panel);
@@ -394,7 +489,7 @@ function openRoomSettings(anchorEl) {
 }
 (function wireRoomLabel() {
   const labelEl = document.getElementById('current-room-label');
-  if (labelEl) labelEl.addEventListener('click', () => { if (currentRoomInfo.isPrivileged) openRoomSettings(labelEl); });
+  if (labelEl) labelEl.addEventListener('click', () => { if (currentRoomId !== 'general') openRoomSettings(labelEl); });
 })();
 
 function switchToRoom(roomId) {
@@ -508,10 +603,15 @@ function updateNotiBadge() {
    panel instead (see openRoomSettings' invite row below). ── */
 let roomSearchTimer = null;
 async function runRoomSearch(q) {
+  const query=String(q||'').trim();
   try {
-    const res = await fetch('/api/rooms/search?q=' + encodeURIComponent(q));
-    renderRoomSearchResults(await res.json());
-  } catch { renderRoomSearchResults([]); }
+    const res = await fetch('/api/rooms/search?q=' + encodeURIComponent(query));
+    const rooms=await res.json();
+    if(query!==$('room-search-input').value.trim())return;
+    renderRoomSearchResults(rooms);
+  } catch {
+    if(query===$('room-search-input').value.trim())renderRoomSearchResults([]);
+  }
 }
 function renderRoomSearchResults(rooms) {
   const box = $('room-search-results');
@@ -586,6 +686,11 @@ socket.on('room-updated', room => {
   const idx = myRooms.findIndex(r => r.id === room.id);
   if (idx !== -1) myRooms[idx] = room; else myRooms.push(room);
   if (room.id === currentRoomId) currentRoomInfo = room;
+  const settings=document.querySelector('.room-settings-panel');
+  if(settings&&room.id===currentRoomId){
+    const title=settings.querySelector('.rs-title');if(title)title.textContent=room.name+' settings';
+    const input=settings.querySelector('.rs-rename-row input');if(input)input.value=room.name;
+  }
   renderRoomList();
   updateCurrentRoomLabel();
 });
@@ -629,53 +734,40 @@ function showToast(msg) {
 }
 
 /* ── rail interactions ── */
-function collapseRailSections() {
-  document.querySelectorAll('.rail-section.section-expanded').forEach(s => s.classList.remove('section-expanded'));
-  const rail = $('side-rail'); if (rail) rail.classList.remove('pinned');
+let activeRailFlyout=null, activeRailMarker=null, activeRailSection=null;
+const railPanelTitles={notis:'Notifications',rooms:'Your rooms',roomsearch:'Discover rooms',profile:'Your profile'};
+function collapseRailSections(){
+ if(activeRailFlyout&&activeRailMarker&&activeRailMarker.parentNode){activeRailMarker.parentNode.insertBefore(activeRailFlyout,activeRailMarker);activeRailMarker.remove();}
+ activeRailFlyout=null;activeRailMarker=null;activeRailSection=null;
+ document.querySelectorAll('.rail-section.section-expanded').forEach(s=>s.classList.remove('section-expanded'));
+ const p=$('rail-context-panel');if(p){p.classList.add('hidden');p.setAttribute('aria-hidden','true');}
+ const c=$('rail-context-content');if(c)c.replaceChildren();const rail=$('side-rail');if(rail)rail.classList.remove('pinned');
 }
-function toggleRailSection(name) {
-  const section = document.querySelector(`.rail-section[data-section="${name}"]`);
-  if (!section) return;
-  const isOpen = section.classList.contains('section-expanded');
-  collapseRailSections();
-  if (!isOpen) {
-    section.classList.add('section-expanded');
-    $('side-rail').classList.add('pinned');
-  }
+function toggleRailSection(name){
+ const section=document.querySelector('.rail-section[data-section="'+name+'"]');if(!section)return;if(activeRailSection===section){collapseRailSections();return;}collapseRailSections();
+ const flyout=section.querySelector('.rail-flyout'),panel=$('rail-context-panel'),content=$('rail-context-content');if(!flyout||!panel||!content)return;
+ activeRailMarker=document.createComment('GlassChat panel origin');flyout.before(activeRailMarker);activeRailFlyout=flyout;activeRailSection=section;section.classList.add('section-expanded');
+ $('rail-context-title').textContent=railPanelTitles[name]||'GlassChat';content.appendChild(flyout);panel.classList.remove('hidden');panel.setAttribute('aria-hidden','false');if(name==='roomsearch')setTimeout(()=>$('room-search-input').focus(),90);
 }
-if ($('rail-notis-btn')) $('rail-notis-btn').addEventListener('click', () => toggleRailSection('notis'));
-if ($('rail-rooms-btn')) $('rail-rooms-btn').addEventListener('click', () => toggleRailSection('rooms'));
-if ($('rail-search-btn')) $('rail-search-btn').addEventListener('click', () => { toggleRailSection('roomsearch'); runRoomSearch(''); });
-
-if ($('create-room-btn')) $('create-room-btn').addEventListener('click', () => {
-  $('create-room-form').classList.toggle('hidden');
-  if (!$('create-room-form').classList.contains('hidden')) $('create-room-input').focus();
+if($('rail-context-close'))$('rail-context-close').addEventListener('click',collapseRailSections);
+if($('rail-notis-btn'))$('rail-notis-btn').addEventListener('click',()=>toggleRailSection('notis'));
+if($('rail-rooms-btn'))$('rail-rooms-btn').addEventListener('click',()=>toggleRailSection('rooms'));
+if($('rail-search-btn'))$('rail-search-btn').addEventListener('click',()=>{toggleRailSection('roomsearch');$('room-search-input').value='';runRoomSearch('');});
+if($('rail-friends-btn'))$('rail-friends-btn').addEventListener('click',()=>{collapseRailSections();if(typeof openFriendsPage==='function')openFriendsPage();});
+if($('create-room-btn'))$('create-room-btn').addEventListener('click',()=>{$('create-room-form').classList.toggle('hidden');if(!$('create-room-form').classList.contains('hidden'))$('create-room-input').focus();});
+function submitCreateRoom(){const val=$('create-room-input').value.trim();if(!val)return;socket.emit('create-room',{name:val});$('create-room-input').value='';$('create-room-form').classList.add('hidden');}
+if($('create-room-submit'))$('create-room-submit').addEventListener('click',submitCreateRoom);
+if($('create-room-input'))$('create-room-input').addEventListener('keydown',e=>{if(e.key==='Enter')submitCreateRoom();});
+if($('room-search-input'))$('room-search-input').addEventListener('input',e=>{clearTimeout(roomSearchTimer);const q=e.target.value;roomSearchTimer=setTimeout(()=>runRoomSearch(q),140);});
+document.addEventListener('click',e=>{const r=$('side-rail'),p=$('rail-context-panel');if(r&&!r.contains(e.target)&&p&&!p.contains(e.target))collapseRailSections();});
+function openMobileRail(){$('side-rail').classList.add('mobile-open');}function closeMobileRail(){$('side-rail').classList.remove('mobile-open');collapseRailSections();}
+if($('rail-toggle-btn'))$('rail-toggle-btn').addEventListener('click',()=>{$('side-rail').classList.contains('mobile-open')?closeMobileRail():openMobileRail();});
+if($('profile-rail-toggle-btn'))$('profile-rail-toggle-btn').addEventListener('click',()=>toggleRailSection('profile'));
+if($('rail-backdrop'))$('rail-backdrop').addEventListener('click',closeMobileRail);
+function gcIsTypingTarget(t){return !!t.closest('input,textarea,select,[contenteditable="true"],[role="textbox"]');}
+document.addEventListener('keydown',e=>{
+ if(e.key==='Escape'){if(activeRailSection){collapseRailSections();return;}const b=$('search-bar');if(b&&b.classList.contains('open')){$('search-input').value='';$('search-input').dispatchEvent(new Event('input',{bubbles:true}));$('search-btn').click();}return;}
+ if(gcIsTypingTarget(e.target)||e.altKey)return;
+ if(e.key==='/'&&!e.ctrlKey&&!e.metaKey){e.preventDefault();if($('chat-screen').classList.contains('hidden'))return;if(!$('search-bar').classList.contains('open'))$('search-btn').click();setTimeout(()=>$('search-input').focus(),0);}
+ else if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();if($('chat-screen').classList.contains('hidden'))return;toggleRailSection('roomsearch');runRoomSearch('');setTimeout(()=>$('room-search-input').focus(),0);}
 });
-function submitCreateRoom() {
-  const val = $('create-room-input').value.trim();
-  if (!val) return;
-  socket.emit('create-room', { name: val });
-  $('create-room-input').value = '';
-  $('create-room-form').classList.add('hidden');
-}
-if ($('create-room-submit')) $('create-room-submit').addEventListener('click', submitCreateRoom);
-if ($('create-room-input')) $('create-room-input').addEventListener('keydown', e => { if (e.key === 'Enter') submitCreateRoom(); });
-
-if ($('room-search-input')) $('room-search-input').addEventListener('input', e => {
-  clearTimeout(roomSearchTimer);
-  const q = e.target.value;
-  roomSearchTimer = setTimeout(() => runRoomSearch(q), 250);
-});
-
-document.addEventListener('click', e => {
-  const rail = $('side-rail');
-  if (rail && !rail.contains(e.target)) collapseRailSections();
-});
-
-/* ── mobile rail toggle (icon-rail becomes an overlay on narrow screens) ── */
-function openMobileRail() { $('side-rail').classList.add('mobile-open'); $('rail-backdrop').classList.add('show'); }
-function closeMobileRail() { $('side-rail').classList.remove('mobile-open'); $('rail-backdrop').classList.remove('show'); collapseRailSections(); }
-if ($('rail-toggle-btn')) $('rail-toggle-btn').addEventListener('click', () => {
-  $('side-rail').classList.contains('mobile-open') ? closeMobileRail() : openMobileRail();
-});
-if ($('rail-backdrop')) $('rail-backdrop').addEventListener('click', closeMobileRail);

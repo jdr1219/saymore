@@ -21,6 +21,12 @@ function parseColorStr(str) {
   }
   return { r:0, g:0, b:0, a:1 };
 }
+function gcLuminance(rgb){const c=[rgb.r,rgb.g,rgb.b].map(v=>{v/=255;return v<=.04045?v/12.92:Math.pow((v+.055)/1.055,2.4)});return .2126*c[0]+.7152*c[1]+.0722*c[2];}
+function gcContrast(a,b){const x=gcLuminance(a),y=gcLuminance(b);return(Math.max(x,y)+.05)/(Math.min(x,y)+.05);}
+function gcContrastSafe(fg,bg,min=4.5){const s=parseColorStr(fg),b=parseColorStr(bg);if(gcContrast(s,b)>=min)return fg;const k={r:0,g:0,b:0,a:1},w={r:255,g:255,b:255,a:1},t=gcContrast(k,b)>=gcContrast(w,b)?k:w;for(let i=1;i<=100;i++){const n=i/100,c={r:Math.round(s.r+(t.r-s.r)*n),g:Math.round(s.g+(t.g-s.g)*n),b:Math.round(s.b+(t.b-s.b)*n),a:1};if(gcContrast(c,b)>=min)return '#'+[c.r,c.g,c.b].map(v=>v.toString(16).padStart(2,'0')).join('');}return t===k?'#000000':'#ffffff';}
+const gcReducedMotion=!!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+const gcLowPower=gcReducedMotion||(navigator.hardwareConcurrency>0&&navigator.hardwareConcurrency<=4)||(navigator.deviceMemory>0&&navigator.deviceMemory<=4)||!!window.matchMedia?.('(max-width: 720px)').matches;
+function gcApplyContrast(theme){const r=document.documentElement.style;r.setProperty('--ink',gcContrastSafe(theme.ink,theme.bodyBg,4.5));r.setProperty('--ink-soft',gcContrastSafe(theme.inkSoft,theme.bodyBg,3));}
 function lerpColorStr(c1, c2, t) {
   const a = parseColorStr(c1), b = parseColorStr(c2);
   const r = Math.round(a.r + (b.r-a.r)*t), g = Math.round(a.g + (b.g-a.g)*t), bl = Math.round(a.b + (b.b-a.b)*t);
@@ -86,6 +92,7 @@ function applyTheme(id, { animate = true } = {}) {
   localStorage.setItem('gc_theme', id);
   applyFavicon(to);
   refreshThemeGridSelection();
+  gcApplyContrast(to);
 
   const root = document.documentElement.style;
   if (themeAnimRaf) cancelAnimationFrame(themeAnimRaf);
@@ -148,10 +155,13 @@ function renderThemeGrid(container) {
 (function initThemeAndVanta() {
   const theme = getTheme(currentThemeId);
   try {
-    if (window.THREE && window.VANTA) {
+    if (!gcReducedMotion && window.THREE && window.VANTA) {
       vantaEffect = VANTA.FOG({
         el: '#bg', mouseControls: true, touchControls: true, gyroControls: false,
         minHeight: 200, minWidth: 200,
+        speed: gcLowPower ? 0.35 : 0.8,
+        scale: gcLowPower ? 1.15 : 1.6,
+        scaleMobile: gcLowPower ? 1.1 : 1.4,
         highlightColor: theme.vanta.highlight, midtoneColor: theme.vanta.midtone,
         lowlightColor: theme.vanta.lowlight, baseColor: theme.vanta.base,
       });
@@ -218,6 +228,7 @@ class Particles {
   constructor(c){this.c=c;this.ctx=c.getContext('2d');this.p=[];this.raf=null;this._r();window.addEventListener('resize',()=>this._r());}
   _r(){this.c.width=innerWidth;this.c.height=innerHeight;}
   burst(px,py,type){
+    if (gcLowPower) return;
     const theme = getTheme(currentThemeId);
     const cfg = type==='send'
       ? {n:14,vy:-2.0,spd:[2.5,6],sz:[1.5,3.5],dec:[0.022,0.036],cols:[theme.blue,theme.blueDeep,'#ffffff',theme.blueLight]}
@@ -618,6 +629,14 @@ socket.on('error-msg', msg => {
   showToast(msg);
 });
 
+function maybeShowGlassChatTour(){
+ try{if(localStorage.getItem('gc_onboarding_v2'))return;}catch{return;}if(document.getElementById('gc-tour'))return;
+ const steps=[['Your navigation','Notifications, rooms, discovery and your profile live in one navigation dock. On desktop it stays on the left.'],['Find things faster','Press / to search messages. Press Ctrl+K (or ⌘K on Mac) to discover rooms. Searches tolerate small spelling mistakes.'],['Rooms and people','Create a room, invite people, approve join requests, and manage member roles from the room controls.'],['Message tools','Reply, edit, react, share images, and use message actions. On touch screens, press and hold a message for its actions.']];
+ let index=0;const o=document.createElement('div');o.id='gc-tour';o.className='gc-tour-overlay';o.innerHTML='<section class="glass gc-tour-card" role="dialog" aria-modal="true" aria-labelledby="gc-tour-heading"><div class="gc-tour-kicker">QUICK TOUR <span id="gc-tour-count">1 OF 4</span></div><h2 id="gc-tour-heading"></h2><p id="gc-tour-copy"></p><div class="gc-tour-progress"><i></i><i></i><i></i><i></i></div><div class="gc-tour-actions"><button type="button" id="gc-tour-skip">Skip tour</button><button type="button" id="gc-tour-next">Next</button></div></section>';document.body.appendChild(o);
+ const close=()=>{localStorage.setItem('gc_onboarding_v2','1');o.remove();};
+ const render=()=>{o.querySelector('#gc-tour-count').textContent=(index+1)+' OF '+steps.length;o.querySelector('#gc-tour-heading').textContent=steps[index][0];o.querySelector('#gc-tour-copy').textContent=steps[index][1];o.querySelectorAll('.gc-tour-progress i').forEach((e,i)=>e.classList.toggle('active',i<=index));o.querySelector('#gc-tour-next').textContent=index===steps.length-1?'Finish':'Next';};
+ o.querySelector('#gc-tour-skip').addEventListener('click',close);o.querySelector('#gc-tour-next').addEventListener('click',()=>{if(index===steps.length-1)close();else{index++;render();}});o.addEventListener('keydown',e=>{if(e.key==='Escape')close();});render();o.querySelector('#gc-tour-next').focus();
+}
 socket.on('join-success', (data = {}) => {
   $('join-btn').disabled = false;
   if (data.code) setMyCode(data.code);
@@ -642,6 +661,7 @@ socket.on('join-success', (data = {}) => {
     hasJoinedOnce ? hideReconnectBanner() : ($('msg-input').focus());
     hasJoinedOnce = true;
     goToRoom();
+    setTimeout(maybeShowGlassChatTour,420);
   } else {
     // first-time welcome/setup flow — animate the setup card away
     hasJoinedOnce = true;
@@ -651,6 +671,7 @@ socket.on('join-success', (data = {}) => {
       $('chat-screen').classList.remove('hidden');
       $('msg-input').focus();
       goToRoom();
+      setTimeout(maybeShowGlassChatTour,420);
     }, 280);
   }
 });
@@ -1084,17 +1105,31 @@ $('rd-back-btn').addEventListener('click', closeRecentlyDeleted);
 ════════════════════════════════════════════════ */
 let profilePageIsSelf = true;
 let profilePageThemeGridBuilt = false;
-let profilePageDm = null; // { key, accepted, pending, isRequester } — null when viewing your own page
+let profilePageDm = null;
+let viewedProfileId = null;
+let viewedProfileThemeId = null;
+let friendsTargetProfileId = null;
+let friendsMode = "friends";
+let friendsReturnToProfile = false;
+let friendsSearchTimer = null;
+let dmOldestTs = null;
+let dmHasMore = false;
+let dmLoadMorePending = false;
+let profileReturnToFriends = false;
 
-function openProfilePage(profileId) {
+function openProfilePage(profileId, returnToFriends=false) {
+  profileReturnToFriends=!!returnToFriends;
   $('more-menu').classList.remove('open');
   $('profile-page-error').textContent = '';
   $('profile-page-name-error').textContent = '';
+  viewedProfileId = profileId || myProfileId || null;
+  viewedProfileThemeId = null;
+  clearProfileViewTheme();
   closeDmPanel();
   socket.emit('get-profile', { profileId: profileId || null });
   showProfileView();
 }
-function closeProfilePage() { showChatView(); }
+function closeProfilePage() { if (profileReturnToFriends) { profileReturnToFriends=false; friendsReturnToProfile=false; showFriendsView(); loadFriendsPage(); } else showChatView(); }
 $('profile-page-back-btn').addEventListener('click', closeProfilePage);
 $('profile-rail-toggle-btn').addEventListener('click', () => {
   $('side-rail').classList.contains('mobile-open') ? closeMobileRail() : openMobileRail();
@@ -1135,6 +1170,8 @@ function updateMessageBtn() {
 socket.on('profile-data', data => {
   profilePageIsSelf = !!data.isSelf;
   profilePageDm = data.dm || null;
+  viewedProfileId = data.profileId || viewedProfileId;
+  viewedProfileThemeId = data.theme || null;
   const theme = getTheme(data.theme) || getTheme(currentThemeId);
   applyProfileViewTheme(data.theme);
   $('profile-page-avatar').src = data.avatar || (typeof letterAvatarDataUrl === 'function' ? letterAvatarDataUrl(data.name, theme) : 'favicon-32.png');
@@ -1152,13 +1189,14 @@ socket.on('profile-data', data => {
   if (!profilePageIsSelf) {
     const btn = $('profile-page-follow-btn');
     btn.dataset.profileId = data.profileId;
-    btn.textContent = data.isFollowing ? 'Following' : 'Follow';
+    btn.textContent = data.isFriend ? 'Friends' : data.isFollowing ? 'Following' : data.isFollowedBy ? 'Follow Back' : 'Add Friend';
     btn.classList.toggle('following', !!data.isFollowing);
   }
   $('profile-page-message-btn').dataset.profileId = data.profileId || '';
   updateMessageBtn();
-  const fc = data.followerCount || 0;
-  $('profile-page-follower-count').textContent = `${fc} follower${fc === 1 ? '' : 's'}`;
+  $('profile-page-follower-count').textContent = String(data.followerCount || 0);
+  $('profile-page-following-count').textContent = String(data.followingCount || 0);
+  $('profile-page-friend-label').classList.toggle('hidden', !data.isFriend);
 
   $('profile-page-bio-text').classList.toggle('hidden', profilePageIsSelf);
   $('profile-page-bio-input').classList.toggle('hidden', !profilePageIsSelf);
@@ -1178,6 +1216,7 @@ socket.on('profile-data', data => {
 let activeDmKey = null;
 function openDmPanel(key, otherName, otherAvatar) {
   activeDmKey = key;
+  dmOldestTs = null; dmHasMore = false; dmLoadMorePending = false;
   $('dm-panel-title').textContent = otherName || 'Messages';
   $('dm-panel').classList.remove('hidden');
   $('dm-messages').innerHTML = '<div class="dm-loading">Loading…</div>';
@@ -1185,27 +1224,38 @@ function openDmPanel(key, otherName, otherAvatar) {
 }
 function closeDmPanel() {
   activeDmKey = null;
+  dmOldestTs = null; dmHasMore = false; dmLoadMorePending = false;
   $('dm-panel').classList.add('hidden');
   $('dm-messages').innerHTML = '';
+}
+function makeDmBubble(m) {
+  const row=document.createElement('div');
+  row.className='dm-bubble-row '+(m.from===myProfileId?'own':'recv');
+  const bubble=document.createElement('div');
+  bubble.className='dm-bubble';
+  bubble.textContent=m.text;
+  row.appendChild(bubble);
+  return row;
 }
 function renderDmMessages(messages) {
   const box = $('dm-messages');
   box.innerHTML = '';
   if (!messages.length) {
     box.innerHTML = '<div class="dm-empty">Say hello 👋</div>';
+    dmOldestTs=null;
     return;
   }
-  messages.forEach(m => {
-    const row = document.createElement('div');
-    row.className = 'dm-bubble-row ' + (m.from === myProfileId ? 'own' : 'recv');
-    const bubble = document.createElement('div');
-    bubble.className = 'dm-bubble';
-    bubble.textContent = m.text;
-    row.appendChild(bubble);
-    box.appendChild(row);
-  });
+  dmOldestTs=messages[0].ts;
+  messages.forEach(m => box.appendChild(makeDmBubble(m)));
   box.scrollTop = box.scrollHeight;
 }
+function loadOlderDmMessages() {
+  const box=$('dm-messages');
+  if(!activeDmKey||!dmHasMore||dmLoadMorePending||!dmOldestTs||box.scrollTop>36)return;
+  dmLoadMorePending=true;
+  socket.emit('dm-load-more',{threadKey:activeDmKey,before:dmOldestTs});
+}
+$('dm-messages').addEventListener('scroll',loadOlderDmMessages);
 socket.on('dm-thread', data => {
   profilePageDm = data;
   updateMessageBtn();
@@ -1227,19 +1277,28 @@ socket.on('dm-thread-status', data => {
 socket.on('dm-thread-full', data => {
   if (data.key !== activeDmKey) return;
   $('dm-panel-title').textContent = data.otherName || 'Messages';
+  dmHasMore=!!data.hasMore;
+  dmLoadMorePending=false;
   renderDmMessages(data.messages || []);
+});
+socket.on('dm-more',data=>{
+  if(data.key!==activeDmKey)return;
+  dmLoadMorePending=false;
+  const box=$('dm-messages');
+  const oldHeight=box.scrollHeight,oldTop=box.scrollTop;
+  const first=box.querySelector('.dm-bubble-row');
+  const messages=data.messages||[];
+  messages.forEach(m=>box.insertBefore(makeDmBubble(m),first||box.firstChild));
+  if(messages.length)dmOldestTs=messages[0].ts;
+  dmHasMore=!!data.hasMore;
+  box.scrollTop=box.scrollHeight-oldHeight+oldTop;
 });
 socket.on('dm-message', ({ key, message }) => {
   if (key !== activeDmKey) return;
   const box = $('dm-messages');
   const empty = box.querySelector('.dm-empty'); if (empty) empty.remove();
-  const row = document.createElement('div');
-  row.className = 'dm-bubble-row ' + (message.from === myProfileId ? 'own' : 'recv');
-  const bubble = document.createElement('div');
-  bubble.className = 'dm-bubble';
-  bubble.textContent = message.text;
-  row.appendChild(bubble);
-  box.appendChild(row);
+  box.appendChild(makeDmBubble(message));
+  if(!dmOldestTs)dmOldestTs=message.ts;
   box.scrollTop = box.scrollHeight;
 });
 
@@ -1323,13 +1382,126 @@ $('rail-avatar').addEventListener('click', e => {
 /* ?? Chat and profile view switching ?? */
 function showChatView() {
   $('profile-view').classList.add('hidden');
+  $('friends-view').classList.add('hidden');
   clearProfileViewTheme();
   $('chat-view').classList.remove('hidden');
 }
 function showProfileView() {
   $('chat-view').classList.add('hidden');
+  $('friends-view').classList.add('hidden');
   $('profile-view').classList.remove('hidden');
 }
+function showFriendsView() {
+  $('chat-view').classList.add('hidden');
+  $('profile-view').classList.add('hidden');
+  clearProfileViewTheme();
+  $('friends-view').classList.remove('hidden');
+}
+function renderFriendsList(people, count, query) {
+  const list=$('friends-list');
+  list.replaceChildren();
+  $('friends-list-meta').textContent=query ? `${count} matches` : `${count} people`;
+  if(!people||!people.length){
+    const empty=document.createElement('div');
+    empty.className='friends-empty';
+    empty.textContent=query?'No people matched that search.':'Nothing to show here yet.';
+    list.appendChild(empty);
+    return;
+  }
+  people.forEach(person=>{
+    const row=document.createElement('article');
+    row.className='friend-row';
+    const avatar=document.createElement('img');
+    avatar.className='friend-avatar';
+    avatar.alt='';
+    avatar.src=person.avatar||(typeof letterAvatarDataUrl==='function'?letterAvatarDataUrl(person.name,getTheme(currentThemeId)):'favicon-32.png');
+    const info=document.createElement('div');
+    info.className='friend-info';
+    const name=document.createElement('button');
+    name.type='button';
+    name.className='friend-name';
+    name.textContent=person.name;
+    name.addEventListener('click',()=>openProfilePage(person.profileId,true));
+    const meta=document.createElement('span');
+    meta.className='friend-meta';
+    meta.textContent=person.isFriend?'Friend':person.isFollowing?'Following':person.isFollowedByViewer?'Follows you':'';
+    info.appendChild(name);
+    if(meta.textContent)info.appendChild(meta);
+    const action=document.createElement('button');
+    action.type='button';
+    action.className='friend-open-btn';
+    action.textContent='View';
+    action.title='Open profile';
+    action.addEventListener('click',()=>openProfilePage(person.profileId,true));
+    row.appendChild(avatar);row.appendChild(info);row.appendChild(action);
+    row.addEventListener('dblclick',()=>openProfilePage(person.profileId,true));
+    list.appendChild(row);
+  });
+}
+function loadFriendsPage(){
+  const q=$('friends-search-input').value.trim();
+  $('friends-list-meta').textContent='Loading…';
+  if(friendsMode==='friends'&&!friendsReturnToProfile)socket.emit('get-friends',{q});
+  else socket.emit('get-profile-connections',{profileId:friendsTargetProfileId||myProfileId,type:friendsMode,q});
+}
+function setFriendsMode(kind){
+  friendsMode=kind;
+  $('friends-page-title').textContent=kind==='friends'?'Friends':kind==='followers'?'Followers':'Following';
+  $('friends-search-input').placeholder=kind==='friends'?'Search friends…':kind==='followers'?'Search followers…':'Search following…';
+  document.querySelectorAll('.friends-tab').forEach(tab=>tab.classList.toggle('active',tab.dataset.kind===kind));
+  loadFriendsPage();
+}
+function openFriendsPage(){
+  friendsTargetProfileId=myProfileId||null;
+  friendsReturnToProfile=false;
+  profileReturnToFriends=false;
+  friendsMode='friends';
+  $('friends-page-title').textContent='Friends';
+  $('friends-search-input').value='';
+  $('friends-search-input').placeholder='Search friends…';
+  $('friends-tabs').querySelector('[data-kind="friends"]').classList.remove('hidden');
+  document.querySelectorAll('.friends-tab').forEach(tab=>tab.classList.toggle('active',tab.dataset.kind==='friends'));
+  showFriendsView();
+  loadFriendsPage();
+}
+function openProfileConnections(kind){
+  friendsTargetProfileId=viewedProfileId||myProfileId||null;
+  friendsReturnToProfile=true;
+  friendsMode=kind;
+  $('friends-page-title').textContent=kind==='followers'?'Followers':'Following';
+  $('friends-search-input').value='';
+  $('friends-search-input').placeholder=kind==='followers'?'Search followers…':'Search following…';
+  $('friends-tabs').querySelector('[data-kind="friends"]').classList.toggle('hidden',!profilePageIsSelf);
+  document.querySelectorAll('.friends-tab').forEach(tab=>tab.classList.toggle('active',tab.dataset.kind===kind));
+  showFriendsView();
+  loadFriendsPage();
+}
+$('friends-back-btn').addEventListener('click',()=>{
+  if(friendsReturnToProfile){
+    showProfileView();
+    applyProfileViewTheme(viewedProfileThemeId);
+  }else showChatView();
+});
+$('friends-tabs').addEventListener('click',e=>{
+  const tab=e.target.closest('.friends-tab');
+  if(tab&&!tab.classList.contains('hidden'))setFriendsMode(tab.dataset.kind);
+});
+$('friends-search-input').addEventListener('input',()=>{
+  clearTimeout(friendsSearchTimer);
+  friendsSearchTimer=setTimeout(loadFriendsPage,180);
+});
+$('profile-followers-btn').addEventListener('click',()=>openProfileConnections('followers'));
+$('profile-following-btn').addEventListener('click',()=>openProfileConnections('following'));
+socket.on('friends-results',data=>{
+  if($('friends-view').classList.contains('hidden')||friendsMode!=='friends'||friendsReturnToProfile)return;
+  if(String(data.query||'')!==$('friends-search-input').value.trim())return;
+  renderFriendsList(data.people||[],data.count||0,data.query||'');
+});
+socket.on('profile-connections',data=>{
+  if($('friends-view').classList.contains('hidden')||data.profileId!==friendsTargetProfileId||data.type!==friendsMode)return;
+  if(String(data.query||'')!==$('friends-search-input').value.trim())return;
+  renderFriendsList(data.people||[],data.count||0,data.query||'');
+});
 
 function renderRecentlyDeletedList() {
   const list = $('recently-deleted-list');
@@ -1659,22 +1831,71 @@ function openLightbox(src) {
 }
 
 /* ── search ── */
+let messageSearchTimer = null;
+function hideMessageSearchResults() {
+  $('message-search-results').classList.add('hidden');
+  $('message-search-results').replaceChildren();
+}
 $('search-btn').addEventListener('click', () => {
   const bar = $('search-bar');
   bar.classList.toggle('open');
-  if (bar.classList.contains('open')) { $('search-input').focus(); $('search-btn').classList.add('active'); }
-  else { $('search-btn').classList.remove('active'); clearSearchHighlights(); }
+  if (bar.classList.contains('open')) {
+    $('search-input').focus();
+    $('search-btn').classList.add('active');
+  } else {
+    $('search-btn').classList.remove('active');
+    clearSearchHighlights();
+    hideMessageSearchResults();
+    $('search-input').value='';
+  }
 });
 function clearSearchHighlights() { document.querySelectorAll('.search-hit').forEach(b => b.classList.remove('search-hit')); }
+function renderMessageSearchResults(results,query) {
+  const box=$('message-search-results');
+  box.replaceChildren();
+  if(!query||query.length<2){hideMessageSearchResults();return;}
+  box.classList.remove('hidden');
+  if(!results||!results.length){
+    const empty=document.createElement('div');empty.className='message-search-empty';empty.textContent='No messages found';box.appendChild(empty);return;
+  }
+  const meta=document.createElement('div');meta.className='message-search-meta';meta.textContent=`${results.length} matching messages`;box.appendChild(meta);
+  results.forEach(result=>{
+    const btn=document.createElement('button');btn.type='button';btn.className='message-search-result';
+    const room=document.createElement('span');room.className='message-search-room';room.textContent=`${result.roomIcon||'💬'} ${result.roomName||'General'}`;
+    const snippet=document.createElement('span');snippet.className='message-search-snippet';snippet.textContent=result.text;
+    const foot=document.createElement('span');foot.className='message-search-foot';foot.textContent=`${result.user} · ${new Date(result.ts).toLocaleString()}`;
+    btn.appendChild(room);btn.appendChild(snippet);btn.appendChild(foot);
+    btn.addEventListener('click',()=>{
+      hideMessageSearchResults();
+      $('search-bar').classList.remove('open');
+      $('search-btn').classList.remove('active');
+      socket.emit('jump-to-message',{id:result.id});
+    });
+    box.appendChild(btn);
+  });
+}
 $('search-input').addEventListener('input', e => {
   clearSearchHighlights();
   const q = e.target.value.trim().toLowerCase();
-  if (!q) return;
+  if (!q) { clearTimeout(messageSearchTimer); hideMessageSearchResults(); return; }
   let first = null;
   document.querySelectorAll('.bubble').forEach(b => {
     if (b.textContent.toLowerCase().includes(q)) { b.classList.add('search-hit'); if (!first) first = b; }
   });
   if (first) first.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  clearTimeout(messageSearchTimer);
+  messageSearchTimer=setTimeout(()=>socket.emit('search-messages',{q}),180);
+});
+socket.on('message-search-results',data=>{
+  const current=$('search-input').value.trim().toLowerCase();
+  if(current!==String(data.query||'').toLowerCase())return;
+  renderMessageSearchResults(data.results||[],current);
+});
+socket.on('search-jump',({id})=>{
+  setTimeout(()=>{
+    const target=document.querySelector(`.bubble[data-id="${id}"]`);
+    if(target){target.classList.add('search-hit');target.scrollIntoView({block:'center',behavior:'smooth'});}
+  },100);
 });
 
 /* ── sleep mode (do-not-disturb): while on, notifications queue on the
