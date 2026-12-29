@@ -40,6 +40,16 @@ function publicMessage(row, sessionId=null) {
     reactions: Object.entries(reactions).map(([emoji,users])=>({emoji,users}))
   };
 }
+function compactDeviceMessage(message={}) {
+  return {
+    id: message.id || "",
+    user: message.user || message.user_name || "Someone",
+    roomId: message.roomId || message.room_id || "general",
+    ts: Number(message.ts) || 0,
+    text: message.text || (message.image ? "Shared an image" : ""),
+    deleted: !!message.deleted
+  };
+}
 function isPublicIPv4(ip){
  const p=ip.split(".").map(Number);if(p.length!==4||p.some(n=>!Number.isInteger(n)||n<0||n>255))return false;
  const [a,b,c]=p;
@@ -276,8 +286,9 @@ export class PresenceShard extends DurableObject {
   async fetch(request){
     const pair=new WebSocketPair(),[client,server]=Object.values(pair);
     const url=new URL(request.url),clientId=url.searchParams.get("clientId")||randomId(),sid=randomId(),ipKey=await ipHash(request);
+    const clientType=url.searchParams.get("clientType")==="round"?"round":null;
     this.ctx.acceptWebSocket(server);
-    server.serializeAttachment({id:sid,clientId,name:null,avatar:null,profileId:null,roomId:"general",unread:{},sleepOn:false,ipHash:ipKey,rateLimit:null});
+    server.serializeAttachment({id:sid,clientId,clientType,name:null,avatar:null,profileId:null,roomId:"general",unread:{},sleepOn:false,ipHash:ipKey,rateLimit:null});
     server.send(JSON.stringify({event:"connect",data:{id:sid}}));
     return new Response(null,{status:101,webSocket:client});
   }
@@ -291,7 +302,18 @@ export class PresenceShard extends DurableObject {
   async webSocketError(ws,error){console.error("GC socket error",error);await this.disconnect(ws);}
   session(ws){return ws.deserializeAttachment()||{};}
   saveSession(ws,s){ws.serializeAttachment(s);}
-  send(ws,event,data){try{if(ws.readyState===1)ws.send(JSON.stringify({event,data}));}catch{}}
+  send(ws,event,data){
+    try{
+      const session=this.session(ws);
+      if(session.clientType==="round"&&data){
+        if(event==="history"&&Array.isArray(data))data=data.map(compactDeviceMessage);
+        else if(event==="message")data=compactDeviceMessage(data);
+        else if(event==="more-history"&&Array.isArray(data.msgs))data={...data,msgs:data.msgs.map(compactDeviceMessage)};
+        else if(event==="room-history"&&Array.isArray(data.msgs))data={...data,msgs:data.msgs.map(compactDeviceMessage)};
+      }
+      if(ws.readyState===1)ws.send(JSON.stringify({event,data}));
+    }catch{}
+  }
   async broadcast(event,data,filter={}){
     for(const ws of this.ctx.getWebSockets()){
       const s=this.session(ws);let match=true;
